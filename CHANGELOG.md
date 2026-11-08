@@ -4,6 +4,20 @@ All notable changes to the Sports Ticker. Newest first.
 Version numbers: **major.minor.patch**. A major bump means a big change in
 what the app is, minor means new features, and patch means fixes and small tweaks.
 
+## 2.10.0 — 2026-11-08
+### Added
+- **League leaders tab** in every game's stats window for the NHL, NFL, MLB,
+  NBA and Bundesliga (not F1). It shows the season's top players in each stat
+  category, side by side, with players from the two teams in the game
+  highlighted in gold.
+  - *NHL:* points, goals, assists, plus/minus, power-play goals, penalty
+    minutes, and goalie wins, save percentage, goals-against average and shutouts.
+  - *NFL, MLB, NBA:* ESPN's leader categories (passing/rushing/receiving
+    yards, sacks...; batting average, home runs, RBIs, ERA...; points,
+    rebounds, assists, steals per game...).
+  - *Bundesliga:* top scorers and top assists.
+- Leaders are fetched once and reused for 30 minutes across stats windows.
+
 ## 2.9.0 — 2026-11-01
 ### Fixed
 - **Live F1 gaps now show without signing in.** During races the ticker now

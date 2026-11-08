@@ -1,7 +1,7 @@
 """
 Sports Score Ticker for Windows  (NHL · NFL · MLB · NBA · Bundesliga · F1)
 --------------------------------------------------------------------------
-Version 2.9.0 (see CHANGELOG.md for the history of changes)
+Version 2.10.0 (see CHANGELOG.md for the history of changes)
 
 An always-on-top bar that scrolls every game for the day in the league you
 pick. Click any game for its full stats: line score, team stats, scoring
@@ -54,7 +54,7 @@ from tkinter import messagebox, ttk
 NHL_API = "https://api-web.nhle.com/v1"
 ESPN_API = "https://site.api.espn.com/apis/site/v2/sports"
 JOLPICA = "https://api.jolpi.ca/ergast/f1"
-APP_VERSION = "2.9.0"
+APP_VERSION = "2.10.0"
 USER_AGENT = f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) SportsTicker/{APP_VERSION}"
 
 # ---------------------------------------------------------------- theme ----
@@ -1251,6 +1251,7 @@ class Ticker:
         self.scrolling = False
         self.detail_windows = {}
         self.standings_cache = {}     # league -> (timestamp, sections)
+        self.leaders_cache = {}       # league -> (timestamp, sections)
         self.f1 = None                # {"race": ..., "next": ...} for the F1 ticker
         self.f1_round = None          # None = latest race; else (season, round)
         self.f1_live = None           # live race state while a race/sprint is on
@@ -2553,6 +2554,17 @@ class Ticker:
             on_done(secs)
         self.worker.run(lambda: fetch_standings(league), done, on_error)
 
+    def get_leaders(self, league, on_done, on_error):
+        hit = self.leaders_cache.get(league)
+        if hit and (datetime.now() - hit[0]).total_seconds() < 1800:
+            on_done(hit[1])
+            return
+
+        def done(secs):
+            self.leaders_cache[league] = (datetime.now(), secs)
+            on_done(secs)
+        self.worker.run(lambda: fetch_leaders(league), done, on_error)
+
     # ---- detail windows ----------------------------------------------------
     def open_game(self, g):
         key = (g["league"], g["id"])
@@ -2801,6 +2813,102 @@ def espn_standings_sections(data, league):
     return out
 
 
+# ---------------------------------------------------------- league leaders ---
+# Leaders become a list of sections: [(title, rows)] with rows =
+# [(rank, player, team_abbrev, value)].
+NHL_SKATER_LEADERS = [("points", "Points"), ("goals", "Goals"), ("assists", "Assists"),
+                      ("plusMinus", "Plus/minus"), ("goalsPp", "Power-play goals"),
+                      ("penaltyMins", "Penalty minutes")]
+NHL_GOALIE_LEADERS = [("wins", "Goalie wins"), ("savePctg", "Save percentage"),
+                      ("goalsAgainstAverage", "Goals-against average"), ("shutouts", "Shutouts")]
+
+
+def nhl_leader_sections(skaters, goalies):
+    out = []
+    for data, cats in ((skaters, NHL_SKATER_LEADERS), (goalies, NHL_GOALIE_LEADERS)):
+        for key, title in cats:
+            rows = []
+            for i, p in enumerate((data or {}).get(key) or [], 1):
+                v = p.get("value", "")
+                if key == "savePctg":
+                    v = fmt_pct(v, False)
+                elif key == "goalsAgainstAverage":
+                    try:
+                        v = f"{float(v):.2f}"
+                    except (TypeError, ValueError):
+                        pass
+                name = f"{txt(p.get('firstName'))} {txt(p.get('lastName'))}".strip()
+                rows.append((i, name, txt(p.get("teamAbbrev")), v))
+            if rows:
+                out.append((title, rows))
+    return out
+
+
+def espn_leader_sections(data):
+    """Find every leader list (categories of ranked athletes) in an ESPN reply."""
+    out, seen = [], set()
+
+    def team_of(entry, ath):
+        for t in (entry.get("team"), ath.get("team")):
+            if isinstance(t, dict) and (t.get("abbreviation") or t.get("shortDisplayName")):
+                return t.get("abbreviation") or t.get("shortDisplayName")
+        return ath.get("teamShortName") or ""
+
+    def visit(node):
+        if isinstance(node, list):
+            for x in node:
+                visit(x)
+            return
+        if not isinstance(node, dict):
+            return
+        leaders = node.get("leaders")
+        if isinstance(leaders, list) and leaders and isinstance(leaders[0], dict) and \
+                "athlete" in leaders[0]:
+            title = node.get("displayName") or node.get("shortDisplayName") or \
+                (node.get("name") or "").replace("Leaders", "").title()
+            if title and title not in seen:
+                seen.add(title)
+                rows = []
+                for i, e in enumerate(leaders[:10], 1):
+                    ath = e.get("athlete") or {}
+                    name = ath.get("displayName") or ath.get("fullName") or ath.get("shortName", "")
+                    if name:
+                        rows.append((e.get("rank") or i, name, team_of(e, ath),
+                                     e.get("displayValue") or e.get("value", "")))
+                if rows:
+                    out.append((title, rows))
+            return
+        for v in node.values():
+            visit(v)
+    visit(data)
+    return out
+
+
+def fetch_leaders(league):
+    lg = LEAGUES[league]
+    if lg["provider"] == "nhl":
+        sk = fetch_json(f"{NHL_API}/skater-stats-leaders/current?categories="
+                        f"{','.join(k for k, _ in NHL_SKATER_LEADERS)}&limit=10")
+        try:
+            gl = fetch_json(f"{NHL_API}/goalie-stats-leaders/current?categories="
+                            f"{','.join(k for k, _ in NHL_GOALIE_LEADERS)}&limit=10")
+        except Exception:
+            gl = {}
+        return nhl_leader_sections(sk, gl)
+    secs, last_err = [], None
+    for url in (f"https://site.api.espn.com/apis/site/v3/sports/{lg['espn']}/leaders?limit=10",
+                f"{ESPN_API}/{lg['espn']}/statistics"):
+        try:
+            secs = espn_leader_sections(fetch_json(url))
+            if secs:
+                return secs
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+    if last_err and not secs:
+        raise last_err
+    return secs
+
+
 def fetch_standings(league):
     lg = LEAGUES[league]
     if lg["provider"] == "nhl":
@@ -2872,6 +2980,11 @@ class BaseGameWindow:
         self.update_header(game)
         self.load()
         self.ticker.get_standings(game["league"], self._show_standings, self._standings_error)
+        self.leaders_tab = ScrollFrame(self.nb)
+        self.nb.add(self.leaders_tab, text="League leaders")
+        ttk.Label(self.leaders_tab.inner, text="Loading league leaders…",
+                  style="Group.TLabel").pack(anchor="w", padx=6, pady=10)
+        self.ticker.get_leaders(game["league"], self._show_leaders, self._leaders_error)
 
     # -- header --
     def _team_block(self, parent, side):
@@ -2981,6 +3094,48 @@ class BaseGameWindow:
                                lambda e: done((highlights_search_url(info), "search")))
 
     # -- standings --
+    def _leaders_error(self, e):
+        if not self.alive:
+            return
+        for w in self.leaders_tab.inner.winfo_children():
+            w.destroy()
+        ttk.Label(self.leaders_tab.inner, text="Couldn't load league leaders right now. "
+                                               "Reopen the game to try again.",
+                  style="Group.TLabel").pack(anchor="w", padx=6, pady=10)
+
+    def _show_leaders(self, sections):
+        if not self.alive:
+            return
+        inner = self.leaders_tab.inner
+        for w in inner.winfo_children():
+            w.destroy()
+        if not sections:
+            ttk.Label(inner, text="League leaders aren't available right now (this can "
+                                  "happen between seasons).",
+                      style="Group.TLabel").pack(anchor="w", padx=6, pady=10)
+            return
+        mine = {self.game["away"]["abbrev"], self.game["home"]["abbrev"]}
+        ttk.Label(inner, text=f"{LEAGUES[self.game['league']]['name']} season leaders   ·   "
+                              f"{self.game['away']['abbrev']} and {self.game['home']['abbrev']} "
+                              f"players highlighted",
+                  background=BG_PANEL, foreground=FG_DIM).pack(anchor="w", padx=6, pady=(8, 0))
+        grid = ttk.Frame(inner)
+        grid.pack(fill="x", padx=2)
+        grid.columnconfigure(0, weight=1, uniform="ld")
+        grid.columnconfigure(1, weight=1, uniform="ld")
+        for n, (title, rows) in enumerate(sections):
+            cell = ttk.Frame(grid)
+            cell.grid(row=n // 2, column=n % 2, sticky="nsew", padx=4, pady=(10, 0))
+            ttk.Label(cell, text=title, style="Group.TLabel").pack(anchor="w", pady=(0, 2))
+            fr, tree = make_tree(cell, [("rk", "#", 34), ("player", "Player", 180),
+                                        ("team", "Team", 60), ("val", "Value", 110)],
+                                 len(rows), sortable=False, scrollbar=False)
+            fr.pack(fill="x")
+            tree.tag_configure("hl", foreground="#ffd166", font=("Segoe UI", 9, "bold"))
+            for i, r in enumerate(rows):
+                tags = (("odd",) if i % 2 else ()) + (("hl",) if r[2] in mine else ())
+                tree.insert("", "end", values=r, tags=tags)
+
     def _standings_error(self, e):
         if self.alive:
             self.standings_msg.configure(text="Couldn't load standings right now. "

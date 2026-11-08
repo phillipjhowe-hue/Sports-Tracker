@@ -1,12 +1,12 @@
 # Sports Score Ticker for Windows
 
-**NHL · NFL · MLB · NBA · Bundesliga · F1** · Version 2.9.0 (see `CHANGELOG.md` for what changed in each version)
+**NHL · NFL · MLB · NBA · Bundesliga · F1** · Version 2.10.0 (see `CHANGELOG.md` for what changed in each version)
 
 An always-on-top bar that scrolls every game for the day in the league you
 pick. It moves continuously from left to right and wraps around in a seamless
 loop. Each game shows both teams' logos, the score, and the status: live
 period/inning/minute, kickoff time, or final. Click any game to open its full
-stats and the league standings. Once a game is over, its stats window has buttons that play the
+stats, the league standings and the league leaders. Once a game is over, its stats window has buttons that play the
 highlight video from each team's official YouTube channel.
 
 The ticker reserves its strip of the screen the same way the Windows taskbar
@@ -52,7 +52,7 @@ creates `dist\SportsTicker.exe`, which runs on any Windows PC without Python.
 `SportsTicker.exe`) in that folder.
 
 **Building the installer yourself:** install NSIS 3, then run
-`makensis -DVERSION=2.9.0 installer\SportsTicker.nsi`. The script is in the
+`makensis -DVERSION=2.10.0 installer\SportsTicker.nsi`. The script is in the
 `installer` folder.
 
 **Coming from the NHL-only ticker?** Close it with its X first, then delete its
@@ -166,6 +166,15 @@ rejected, the ticker carries on without it.
     difference, points.
 
   Standings are fetched once and reused for 10 minutes across stats windows.
+- **League leaders tab** (all leagues except F1): the season's top players in
+  each stat category, with players from the two teams in the game highlighted
+  in gold.
+  - *NHL:* points, goals, assists, plus/minus, power-play goals, penalty
+    minutes, and goalie wins, save %, goals-against average, shutouts.
+  - *NFL, MLB, NBA:* ESPN's leader categories, such as passing/rushing/receiving
+    yards and sacks; batting average, home runs, RBIs and ERA; points,
+    rebounds, assists and steals per game.
+  - *Bundesliga:* top scorers and top assists.
 
 Live games update every 20 seconds while the window is open. Press `Esc` to close it.
 
