@@ -1,6 +1,6 @@
 # Sports Score Ticker for Windows
 
-**NHL · NFL · MLB · NBA · Bundesliga · F1** · Version 2.13.0 (see `CHANGELOG.md` for what changed in each version)
+**NHL · NFL · MLB · NBA · Bundesliga · F1** · Version 2.13.1 (see `CHANGELOG.md` for what changed in each version)
 
 An always-on-top bar that scrolls every game for the day in the league you
 pick. It moves continuously from left to right and wraps around in a seamless
@@ -52,7 +52,7 @@ creates `dist\SportsTicker.exe`, which runs on any Windows PC without Python.
 `SportsTicker.exe`) in that folder.
 
 **Building the installer yourself:** install NSIS 3, then run
-`makensis -DVERSION=2.13.0 installer\SportsTicker.nsi`. The script is in the
+`makensis -DVERSION=2.13.1 installer\SportsTicker.nsi`. The script is in the
 `installer` folder.
 
 **Coming from the NHL-only ticker?** Close it with its X first, then delete its

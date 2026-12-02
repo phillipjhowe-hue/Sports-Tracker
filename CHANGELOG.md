@@ -4,6 +4,14 @@ All notable changes to the Sports Ticker. Newest first.
 Version numbers: **major.minor.patch**. A major bump means a big change in
 what the app is, minor means new features, and patch means fixes and small tweaks.
 
+## 2.13.1 — 2026-12-01
+### Fixed
+- **Favorite teams: the team lists could look empty on Windows.** The
+  drop-down lists could open hidden behind the Favorite teams window, because
+  the ticker stays on top of other windows. The pickers now use standard
+  Windows menus, like the ticker's right-click menu, so the list of teams
+  always opens in front. Very long lists wrap into a second column.
+
 ## 2.13.0 — 2026-12-01
 ### Added
 - **Sports Wire for every game.** The 1990s-style write-up is no longer just

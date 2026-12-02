@@ -54,7 +54,7 @@ from tkinter import messagebox, ttk
 NHL_API = "https://api-web.nhle.com/v1"
 ESPN_API = "https://site.api.espn.com/apis/site/v2/sports"
 JOLPICA = "https://api.jolpi.ca/ergast/f1"
-APP_VERSION = "2.13.0"
+APP_VERSION = "2.13.1"
 USER_AGENT = f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) SportsTicker/{APP_VERSION}"
 
 # ---------------------------------------------------------------- theme ----
@@ -2555,26 +2555,46 @@ class Ticker:
             tk.Label(grid, text=lg["name"] + (" team" if key == "f1" else ""), bg=BG, fg=FG,
                      font=("Segoe UI", 10, "bold"), width=12, anchor="w").grid(
                 row=r, column=0, sticky="w", pady=4)
-            var = tk.StringVar(value=names.get(key) or (favs.get(key) or NONE))
-            cb = ttk.Combobox(grid, textvariable=var, state="disabled", width=34,
-                              values=[NONE])
-            cb.grid(row=r, column=1, sticky="w", pady=4)
-            boxes[key] = {"var": var, "cb": cb, "teams": []}
+            var = tk.StringVar(value=names.get(key) or favs.get(key) or "Loading teams…")
+            # A plain Windows menu, not a ttk Combobox: a Combobox's drop-down list
+            # can open hidden behind this window, because the ticker stays on top.
+            om = tk.OptionMenu(grid, var, NONE)
+            om.configure(bg="#0b1017", fg=FG, activebackground="#26344a",
+                         activeforeground=FG, disabledforeground=FG_DIM,
+                         highlightthickness=1, highlightbackground="#26344a", bd=0,
+                         relief="flat", anchor="w", width=30, font=("Segoe UI", 10),
+                         indicatoron=True, state="disabled", cursor="hand2")
+            om["menu"].configure(bg=BG_PANEL, fg=FG, activebackground=ACCENT,
+                                 activeforeground="white", font=("Segoe UI", 10))
+            om.grid(row=r, column=1, sticky="w", pady=4)
+            boxes[key] = {"var": var, "cb": om, "teams": []}
 
             def loaded(teams, key=key):
                 if not win.winfo_exists():
                     return
                 bx = boxes[key]
                 bx["teams"] = teams
-                bx["cb"].configure(values=[NONE] + [n for _, n in teams], state="readonly")
+                menu = bx["cb"]["menu"]
+                menu.delete(0, "end")
+                rows = max(10, (win.winfo_screenheight() - 120) // 24)
+                for i, label in enumerate([NONE] + [n for _, n in teams]):
+                    menu.add_radiobutton(label=label, value=label, variable=bx["var"],
+                                         columnbreak=1 if i and i % rows == 0 else 0)
+                bx["cb"].configure(state="normal")
                 cur = favs.get(key)
                 match = next((n for k, n in teams if k == cur), None)
                 bx["var"].set(match or NONE)
 
             def failed(e, key=key):
                 if win.winfo_exists():
-                    boxes[key]["cb"].configure(values=[NONE, "(couldn't load teams — "
-                                                             "reopen to retry)"])
+                    bx = boxes[key]
+                    bx["var"].set(names.get(key) or NONE)
+                    menu = bx["cb"]["menu"]
+                    menu.delete(0, "end")
+                    menu.add_radiobutton(label=NONE, value=NONE, variable=bx["var"])
+                    menu.add_command(label="(couldn't load teams — reopen to retry)",
+                                     state="disabled")
+                    bx["cb"].configure(state="normal")
             self.worker.run(lambda key=key: fetch_team_list(key), loaded, failed)
         alerts = tk.BooleanVar(value=self.cfg.get("fav_alerts_on", True))
         tk.Checkbutton(win, text="Pop up an alert on days my teams play", variable=alerts,
