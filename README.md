@@ -1,6 +1,6 @@
 # Sports Score Ticker for Windows
 
-**NHL · NFL · MLB · NBA · Bundesliga · F1** · Version 2.12.0 (see `CHANGELOG.md` for what changed in each version)
+**NHL · NFL · MLB · NBA · Bundesliga · F1** · Version 2.13.0 (see `CHANGELOG.md` for what changed in each version)
 
 An always-on-top bar that scrolls every game for the day in the league you
 pick. It moves continuously from left to right and wraps around in a seamless
@@ -52,7 +52,7 @@ creates `dist\SportsTicker.exe`, which runs on any Windows PC without Python.
 `SportsTicker.exe`) in that folder.
 
 **Building the installer yourself:** install NSIS 3, then run
-`makensis -DVERSION=2.12.0 installer\SportsTicker.nsi`. The script is in the
+`makensis -DVERSION=2.13.0 installer\SportsTicker.nsi`. The script is in the
 `installer` folder.
 
 **Coming from the NHL-only ticker?** Close it with its X first, then delete its
@@ -66,7 +66,8 @@ folder (and its startup shortcut, if you made one). This version includes the NH
 | Click a game | Opens the game's stats window |
 | Hover over the bar | Pauses scrolling |
 | Mouse wheel | Scrolls through games by hand |
-| Right-click | Settings: league, refresh, previous/next day, scroll on/off, speed, direction, position, always-on-top, exit |
+| Right-click a game | **📰 Sports Wire write-up** or **Game stats** for that game, or **Ticker settings…** |
+| Right-click anywhere else | Settings: league, refresh, previous/next day, scroll on/off, speed, direction, position, always-on-top, exit |
 | Drag the league logo | Moves the bar between the top and bottom of the screen |
 | Right-click → Favorite teams… | Pick one team per sport (and an F1 team) for game-day pop-ups and pregame write-ups |
 | Right-click → My teams today | Shows today's pop-ups for your favorite teams again |
@@ -110,6 +111,26 @@ plus an F1 team. Then:
 - **Open game** (or **Race weekend** for F1) opens the usual stats window.
 - Your favorite teams get a **gold star** on the ticker.
 - You can turn the pop-ups off in the Favorite teams window.
+
+## Sports Wire
+
+Every game has a write-up styled like a mid-'90s sports website. Open it by
+right-clicking the game on the ticker → **📰 Sports Wire write-up**, or with the
+red **📰 Sports Wire** button in the game's stats window (F1 race windows have
+one too). It has:
+
+- a wire-story headline and dateline ("BUFFALO (Ticker) --"). After the game,
+  these become a recap with the final score, e.g. "Bills rout Chiefs, 34-17";
+- a **Tale of the Tape** box comparing both teams' records, home/road records,
+  last five games and standing;
+- Standings Watch, Streak Watch, Series Notes and Keys to the Game;
+- an **injury report** table for both teams: player, position, status,
+  injury and expected return (players who are out or on IR are in red);
+- The Line (betting line and win prediction) and Related Links.
+
+**Modern edition** at the top or bottom switches to the regular dark
+write-up. The details come from ESPN and usually appear a day or two before a
+game.
 
 ## F1
 

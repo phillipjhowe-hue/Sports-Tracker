@@ -54,7 +54,7 @@ from tkinter import messagebox, ttk
 NHL_API = "https://api-web.nhle.com/v1"
 ESPN_API = "https://site.api.espn.com/apis/site/v2/sports"
 JOLPICA = "https://api.jolpi.ca/ergast/f1"
-APP_VERSION = "2.12.0"
+APP_VERSION = "2.13.0"
 USER_AGENT = f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) SportsTicker/{APP_VERSION}"
 
 # ---------------------------------------------------------------- theme ----
@@ -1254,6 +1254,7 @@ class Ticker:
         self.standings_cache = {}     # league -> (timestamp, sections)
         self.leaders_cache = {}       # league -> (timestamp, sections)
         self.toasts = []              # favorite-team pop-ups on screen
+        self.chip_targets = {}        # canvas tag -> ("game", g) / ("race", race)
         self.fav_job = None
         self.f1 = None                # {"race": ..., "next": ...} for the F1 ticker
         self.f1_round = None          # None = latest race; else (season, round)
@@ -1780,10 +1781,48 @@ class Ticker:
         box.configure(state="disabled")
 
     def _popup(self, e):
+        target = None
+        if e.widget is self.canvas:
+            for item in self.canvas.find_withtag("current"):
+                for tg in self.canvas.gettags(item):
+                    target = target or self.chip_targets.get(tg)
+        menu = self._game_menu(*target) if target else self.menu
         try:
-            self.menu.tk_popup(e.x_root, e.y_root)
+            menu.tk_popup(e.x_root, e.y_root)
+        finally:
+            menu.grab_release()
+
+    def _game_menu(self, kind, obj):
+        """Right-click on a game: its Sports Wire write-up, stats, or the settings."""
+        m = tk.Menu(self.root, tearoff=0, bg=BG_PANEL, fg=FG, activebackground=ACCENT,
+                    activeforeground="white", bd=0)
+        league = obj.get("league", "f1") if kind == "game" else "f1"
+        if kind == "game":
+            title = f"{obj['away']['abbrev']} @ {obj['home']['abbrev']}"
+            m.add_command(label=title, state="disabled")
+            m.add_command(label="📰  Sports Wire write-up",
+                          command=lambda: self.open_wire(league, obj))
+            m.add_command(label="Game stats", command=lambda: self.open_game(obj))
+        else:
+            m.add_command(label=obj.get("raceName", "F1"), state="disabled")
+            m.add_command(label="📰  Sports Wire write-up",
+                          command=lambda: self.open_wire("f1", None, obj))
+            m.add_command(label="Race window", command=lambda: self.open_f1(obj))
+        m.add_separator()
+        x, y = self.root.winfo_pointerx(), self.root.winfo_pointery()
+        m.add_command(label="Ticker settings…",
+                      command=lambda: self.root.after(50, lambda: self._settings_at(x, y)))
+        return m
+
+    def _settings_at(self, x, y):
+        try:
+            self.menu.tk_popup(x, y)
         finally:
             self.menu.grab_release()
+
+    def open_wire(self, league, game, race=None):
+        """The Sports Wire (1990s edition) write-up for any game or race."""
+        PregameWindow(self, league, game, race, style="retro")
 
     def _toggle_scroll(self):
         self.cfg["scroll"] = self.scroll_var.get()
@@ -2194,6 +2233,7 @@ class Ticker:
             x += 14 * u
             c.create_line(x, 10 * u, x, self.h - 10 * u, fill=SEP, tags=("content",))
             c.tag_bind(tag, "<Button-1>", lambda e: self.open_f1(race))
+            self.chip_targets[tag] = ("race", race)
             c.tag_bind(tag, "<Enter>", lambda e, t=tag: self._hover(t, True))
             c.tag_bind(tag, "<Leave>", lambda e, t=tag: self._hover(t, False))
             return x + 1
@@ -2273,6 +2313,7 @@ class Ticker:
             x += 14 * u
             c.create_line(x, 10 * u, x, self.h - 10 * u, fill=SEP, tags=("content",))
             c.tag_bind(tag, "<Button-1>", lambda e, r=target: self.open_f1(r))
+            self.chip_targets[tag] = ("race", target)
             c.tag_bind(tag, "<Enter>", lambda e, t=tag: self._hover(t, True))
             c.tag_bind(tag, "<Leave>", lambda e, t=tag: self._hover(t, False))
             return x + 1
@@ -2467,6 +2508,7 @@ class Ticker:
         c.tag_lower(bg)
         c.create_line(x, 10 * u, x, self.h - 10 * u, fill=SEP, tags=("content",))
         c.tag_bind(tag, "<Button-1>", lambda e, gg=g: self.open_game(gg))
+        self.chip_targets[tag] = ("game", g)
         c.tag_bind(tag, "<Enter>", lambda e, t=tag: self._hover(t, True))
         c.tag_bind(tag, "<Leave>", lambda e, t=tag: self._hover(t, False))
         return x + 1
@@ -2646,6 +2688,7 @@ class Ticker:
     def redraw(self):
         c = self.canvas
         c.delete("all")
+        self.chip_targets = {}
         cy = self.h // 2
         cw = max(c.winfo_width(), 1)
         if self.league == "f1":
@@ -3110,6 +3153,16 @@ def fetch_standings(league):
 
 
 # --------------------------------------------------------- game windows ----
+def wire_button(parent, command):
+    """The '📰 Sports Wire' button used in the stats windows."""
+    b = tk.Label(parent, text="📰  Sports Wire", bg="#b00000", fg="white",
+                 font=("Segoe UI", 9, "bold"), padx=10, pady=3, cursor="hand2")
+    b.bind("<Button-1>", lambda e: command())
+    b.bind("<Enter>", lambda e: b.configure(bg="#d41a1a"))
+    b.bind("<Leave>", lambda e: b.configure(bg="#b00000"))
+    return b
+
+
 class BaseGameWindow:
     """Shared header (logos, score, status, highlights) for every league."""
 
@@ -3148,6 +3201,7 @@ class BaseGameWindow:
         self.yt_row = tk.Frame(mid, bg=BG)
         self.yt_row.pack(pady=(6, 0))
         self.yt_key = None
+        wire_button(mid, lambda: ticker.open_wire(game["league"], self.game)).pack(pady=(6, 0))
         self.h_home = self._team_block(hdr, "right")
 
         self.nb = ttk.Notebook(self.top)
@@ -3942,6 +3996,8 @@ class F1Window:
         results = race.get("Results") or []
         self.summary = tk.Label(hdr, text="", font=("Segoe UI", 11, "bold"), bg=BG, fg=ACCENT)
         self.summary.pack(pady=(4, 0))
+        wire_button(hdr, lambda: ticker.open_wire("f1", None, race)).pack(side="bottom",
+                                                                         pady=(6, 0))
         if results:
             win = results[0]
             wd = win.get("Driver") or {}
@@ -4540,6 +4596,16 @@ def _retro_headline(league, game, summ):
     a, h = game["away"], game["home"]
     an, hn = a.get("short") or a["name"], h.get("short") or h["name"]
     soccer = league == "bun"
+    if game["kind"] == "ppd":
+        return f"{an}-{hn} game postponed"
+    if game["kind"] == "final":
+        fs = _final_score(game)
+        if fs and fs[0] == "draw":
+            return f"{hn}, {an} play to {fs[1]}-{fs[1]} draw"
+        if fs:
+            w, l_, ws, ls = fs
+            return (f"{w.get('short') or w['name']} {_recap_verb(league, ws - ls)} "
+                    f"{l_.get('short') or l_['name']}, {ws}-{ls}")
     if game["kind"] == "live":
         return f"{an}, {hn} battle it out"
     fa, fh = _last5(summ, a["abbrev"]), _last5(summ, h["abbrev"])
@@ -4556,6 +4622,67 @@ def _retro_headline(league, game, summ):
     if cold(fa):
         return f"Struggling {an} look for a spark against {hn}"
     return f"{hn} welcome {an}" if soccer else f"{an} visit {hn}"
+
+
+def _final_score(game):
+    """(winner, loser, winner score, loser score), or None for a draw/no score."""
+    try:
+        a, h = int(game["away"]["score"]), int(game["home"]["score"])
+    except (TypeError, ValueError, KeyError):
+        return None
+    if a == h:
+        return "draw", a
+    return (game["away"], game["home"], a, h) if a > h else (game["home"], game["away"], h, a)
+
+
+def _recap_verb(league, margin):
+    big = {"nfl": 17, "nba": 15, "mlb": 6, "nhl": 3, "bun": 3}.get(league, 10)
+    close = {"nfl": 3, "nba": 3, "mlb": 1, "nhl": 1, "bun": 1}.get(league, 1)
+    if margin >= big:
+        return "rout"
+    if margin <= close:
+        return "edge"
+    return "beat"
+
+
+def _short_date(iso):
+    try:
+        d = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        return d.strftime("%b %d").replace(" 0", " ")
+    except ValueError:
+        return ""
+
+
+def retro_injuries(game, summ):
+    """Injury report rows per team: [(team name, [(player, pos, status, injury,
+    expected return)], note)]. Covers both teams, even when one has none."""
+    reported = summ.get("injuries")
+    out = []
+    for s_ in ("away", "home"):
+        t = game[s_]
+        rows = []
+        for ti in reported or []:
+            if (ti.get("team") or {}).get("abbreviation", "") != t["abbrev"]:
+                continue
+            for i_ in ti.get("injuries") or []:
+                ath = i_.get("athlete") or {}
+                who = ath.get("displayName", "")
+                if not who:
+                    continue
+                pos = (ath.get("position") or {}).get("abbreviation", "")
+                status = i_.get("status") or (i_.get("type") or {}).get("description", "")
+                status = {"Injured Reserve": "IR", "Day-To-Day": "Day-to-day",
+                          "Injured List": "IL"}.get(status, status)
+                det = i_.get("details") or {}
+                what = " ".join(x for x in (det.get("side") if det.get("side") not in
+                                            (None, "Not Specified") else "",
+                                            det.get("type") or det.get("location") or "") if x)
+                back = _short_date(det.get("returnDate", "")) if det.get("returnDate") else ""
+                rows.append((who, pos, status, what, back))
+        note = "" if rows else ("No injuries reported." if reported is not None
+                                else "No injury report filed yet.")
+        out.append((t["name"], rows[:15], note))
+    return out
 
 
 def build_pregame_retro(league, game, data, fav_key="", race=None):
@@ -4582,6 +4709,18 @@ def build_pregame_retro(league, game, data, fav_key="", race=None):
                 .replace(" 0", " ")))
     body = list(modern[1:])
     lede = body.pop(0)[1] if body and body[0][0] == "p" else ""
+    if not race and game["kind"] == "final":
+        fs = _final_score(game)
+        venue = game.get("venue") or ""
+        if fs and fs[0] == "draw":
+            lede = (f"{game['home']['name']} and {game['away']['name']} drew "
+                    f"{fs[1]}-{fs[1]}{' at ' + venue if venue else ''}.")
+        elif fs:
+            w, l_, ws, ls = fs
+            the = "" if league == "bun" else "The "
+            lede = (f"{the}{w['name']} beat {the.lower()}{l_['name']} {ws}-{ls}"
+                    f"{' at ' + venue if venue else ''}.")
+        lede += " Here's how the matchup shaped up going in."
     if lede:
         out.append(("lede", f"{city} (Ticker) -- |{lede}"))
 
@@ -4611,7 +4750,24 @@ def build_pregame_retro(league, game, data, fav_key="", race=None):
                 lines.append("* your team".ljust(lw + 2 * w))
             out.append(("tape", "\n".join(lines)))
 
+    # The injury report gets its own full agate table, always shown.
+    if not race:
+        cleaned, skip = [], False
+        for style, text in body:
+            if style == "h2":
+                skip = text == "Injury report"
+            if not skip:
+                cleaned.append((style, text))
+        at = next((i for i, (st_, tx) in enumerate(cleaned)
+                   if st_ == "h2" and tx in ("The betting view", "Read more")), len(cleaned))
+        if cleaned and cleaned[-1][0] == "dim" and at == len(cleaned):
+            at -= 1
+        body = cleaned[:at] + [("h2", "Injury report"), ("injuries", "")] + cleaned[at:]
+
     for style, text in body:
+        if style == "injuries":
+            out.append(("injuries", retro_injuries(game, summ)))
+            continue
         if style == "h2":
             out.append(("rule", ""))
             head = RETRO_HEADS.get(text, text.replace("  ★", "").upper())
@@ -4732,10 +4888,11 @@ class PregameWindow:
     sports-website edition. The choice is remembered (cfg 'pregame_style')."""
     SILVER, NAVY, LINK, VISITED = "#c0c0c0", "#000080", "#0000ee", "#551a8b"
 
-    def __init__(self, ticker, league, game, race=None, data=None, geometry=None):
+    def __init__(self, ticker, league, game, race=None, data=None, geometry=None,
+                 style=None):
         self.ticker, self.league, self.game, self.race = ticker, league, game, race
         self.alive, self.data, self.rules = True, None, []
-        self.retro = ticker.cfg.get("pregame_style") == "retro"
+        self.retro = (style or ticker.cfg.get("pregame_style")) == "retro"
         root = ticker.root
         style_once(root)
         self.top = tk.Toplevel(root, bg=self.SILVER if self.retro else BG)
@@ -4814,7 +4971,9 @@ class PregameWindow:
                      font=("Verdana", 7, "bold")).pack(side="left", padx=4, pady=3)
         strip = tk.Frame(top, bg=self.SILVER, bd=2, relief="raised")
         strip.pack(fill="x")
-        tk.Label(strip, text=f"{cur} PREGAME REPORT", bg=self.SILVER, fg="black",
+        kind = (self.game or {}).get("kind")
+        report = "GAME REPORT" if kind in ("final", "live") else "PREGAME REPORT"
+        tk.Label(strip, text=f"{cur} {report}", bg=self.SILVER, fg="black",
                  font=("Arial", 8, "bold")).pack(side="left", padx=8, pady=2)
         sw = tk.Label(strip, text="[ Modern edition ]", bg=self.SILVER, fg=self.LINK,
                       cursor="hand2", font=("Arial", 8, "underline"))
@@ -4845,6 +5004,10 @@ class PregameWindow:
                         lmargin1=12, lmargin2=12, spacing1=0, spacing3=0)
         b.tag_configure("tapehead", font=("Courier New", 10), foreground="white",
                         background=self.NAVY, lmargin1=12, spacing1=6)
+        b.tag_configure("tapecols", foreground="#666666")
+        b.tag_configure("tapenote", font=("Courier New", 10, "italic"), foreground="#555555")
+        b.tag_configure("out", foreground="#b00000")
+        b.tag_configure("tapegap", font=("Arial", 4))
         b.tag_configure("h2", font=("Arial", 10, "bold"), foreground="#990000", spacing1=2,
                         spacing3=4)
         b.tag_configure("li", font=("Times New Roman", 12), lmargin1=14, lmargin2=30)
@@ -4966,6 +5129,8 @@ class PregameWindow:
                 b.insert("end", " " + lines[0].ljust(width - 1) + "\n", "tapehead")
                 for x in lines[1:]:
                     b.insert("end", " " + x.ljust(width - 1) + "\n", "tape")
+            elif style == "injuries":
+                self._injury_table(text)
             elif style == "rule":
                 self._rule()
             elif style == "h2":
@@ -5002,6 +5167,31 @@ class PregameWindow:
         b.configure(state="disabled")
         self.top.after(50, self._size_rules)
         self._blink(True)
+
+    def _injury_table(self, teams):
+        """Agate-style injury report: one block per team, fixed-width columns."""
+        b = self.box
+        cols = (("PLAYER", 22), ("POS", 4), ("STATUS", 13), ("INJURY", 14), ("RETURN", 7))
+        width = sum(w for _, w in cols) + len(cols)
+
+        def row(vals):
+            return " ".join(str(v)[:w].ljust(w) for v, (_, w) in zip(vals, cols))
+        for n, (name, rows, note) in enumerate(teams):
+            b.insert("end", " " + name.upper().ljust(width) + "\n", "tapehead")
+            if rows:
+                b.insert("end", " " + row([c for c, _ in cols]).ljust(width) + "\n",
+                         ("tape", "tapecols"))
+                for r in rows:
+                    tags = ("tape", "out") if r[2].lower() in ("out", "ir", "il") \
+                        else ("tape",)
+                    b.insert("end", " " + row([x or "--" if i == 4 else x
+                                               for i, x in enumerate(r)]).ljust(width) + "\n",
+                             tags)
+            else:
+                b.insert("end", " " + note.ljust(width) + "\n", ("tape", "tapenote"))
+            if n == 0:
+                b.insert("end", "\n", "tapegap")
+        b.insert("end", "\n", "tapegap")
 
     def _blink(self, on):
         if not self.alive:

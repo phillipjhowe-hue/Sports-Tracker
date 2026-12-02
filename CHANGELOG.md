@@ -4,6 +4,24 @@ All notable changes to the Sports Ticker. Newest first.
 Version numbers: **major.minor.patch**. A major bump means a big change in
 what the app is, minor means new features, and patch means fixes and small tweaks.
 
+## 2.13.0 — 2026-12-01
+### Added
+- **Sports Wire for every game.** The 1990s-style write-up is no longer just
+  for your favorite teams:
+  - **Right-click any game** on the ticker (or any F1 chip) and choose
+    **📰 Sports Wire write-up**. The same menu has **Game stats**, plus
+    **Ticker settings…** for the usual settings menu.
+  - Every game's stats window and every F1 race window has a red
+    **📰 Sports Wire** button in its header.
+- **Injury report in the Sports Wire,** as a full table for both teams:
+  player, position, status, injury and expected return date. Players who are
+  out or on injured reserve are shown in red. If a team has no injuries, it
+  says so, and if no report has been filed yet, it says that instead.
+- **Game reports for finished games:** after a game ends, the Sports Wire
+  headline and opening line become a recap with the final score (e.g. "Bills
+  rout Chiefs, 34-17"), and the header says GAME REPORT.
+- Postponed games get a "postponed" headline.
+
 ## 2.12.0 — 2026-12-01
 ### Added
 - **1990s edition of the pregame write-up.** Click **📼 1990s edition** at the
