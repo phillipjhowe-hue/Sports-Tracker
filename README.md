@@ -1,6 +1,6 @@
 # Sports Score Ticker for Windows
 
-**NHL · NFL · MLB · NBA · Bundesliga · F1** · Version 2.11.0 (see `CHANGELOG.md` for what changed in each version)
+**NHL · NFL · MLB · NBA · Bundesliga · F1** · Version 2.12.0 (see `CHANGELOG.md` for what changed in each version)
 
 An always-on-top bar that scrolls every game for the day in the league you
 pick. It moves continuously from left to right and wraps around in a seamless
@@ -52,7 +52,7 @@ creates `dist\SportsTicker.exe`, which runs on any Windows PC without Python.
 `SportsTicker.exe`) in that folder.
 
 **Building the installer yourself:** install NSIS 3, then run
-`makensis -DVERSION=2.11.0 installer\SportsTicker.nsi`. The script is in the
+`makensis -DVERSION=2.12.0 installer\SportsTicker.nsi`. The script is in the
 `installer` folder.
 
 **Coming from the NHL-only ticker?** Close it with its X first, then delete its
@@ -103,6 +103,10 @@ plus an F1 team. Then:
   ESPN's full preview. For F1: race time and circuit, your team's championship
   positions, its drivers' grid slots and the title fight. The detailed parts
   come from ESPN and usually appear a day or two before a game.
+- **1990s edition:** click **📼 1990s edition** at the top of a write-up to read
+  it styled like a mid-'90s sports website, with a wire-story headline and
+  dateline, a Tale of the Tape box, a visitor counter and a blinking NEW! tag.
+  **Modern edition** switches back. It remembers which one you used last.
 - **Open game** (or **Race weekend** for F1) opens the usual stats window.
 - Your favorite teams get a **gold star** on the ticker.
 - You can turn the pop-ups off in the Favorite teams window.
@@ -228,5 +232,5 @@ Live games update every 20 seconds while the window is open. Press `Esc` to clos
   or Bundesliga). If neither has the video yet (it usually takes an hour or two
   after the game), it opens a YouTube search for the game instead and tells you so.
 - Settings (league, position, speed, direction, scroll, always-on-top,
-  favorite teams, and the team channels it has looked up) are saved in `%APPDATA%\SportsTicker\`,
+  favorite teams, write-up edition, and the team channels it has looked up) are saved in `%APPDATA%\SportsTicker\`,
   along with downloaded logos.

@@ -54,7 +54,7 @@ from tkinter import messagebox, ttk
 NHL_API = "https://api-web.nhle.com/v1"
 ESPN_API = "https://site.api.espn.com/apis/site/v2/sports"
 JOLPICA = "https://api.jolpi.ca/ergast/f1"
-APP_VERSION = "2.11.0"
+APP_VERSION = "2.12.0"
 USER_AGENT = f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) SportsTicker/{APP_VERSION}"
 
 # ---------------------------------------------------------------- theme ----
@@ -652,7 +652,7 @@ CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "S
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 DEFAULT_CONFIG = {"league": "nhl", "position": "top", "y": None, "speed": 2, "scroll": True,
                   "topmost": True, "direction": "ltr", "reserve": True, "yt_channels": {},
-                  "f1_token": "", "favorites": {}, "fav_names": {}, "fav_alerts_on": True,
+                  "f1_token": "", "favorites": {}, "fav_names": {}, "fav_alerts_on": True, "pregame_style": "modern",
                   "fav_alerted": {}}
 
 
@@ -4489,6 +4489,139 @@ def build_f1_pregame(race, data, fav_key=""):
     return out
 
 
+# ------------------------------------------------- 1990s edition write-up ---
+RETRO_HEADS = {
+    "Where they stand": "STANDINGS WATCH",
+    "Recent form": "STREAK WATCH",
+    "Season series": "SERIES NOTES",
+    "Players to watch": "KEYS TO THE GAME",
+    "Injury report": "INJURY REPORT",
+    "The betting view": "THE LINE",
+    "Read more": "RELATED LINKS",
+    "Starting grid (qualifying)": "THE GRID",
+    "Championship picture": "TITLE CHASE",
+}
+SOCCER_CITY = {"FC St. Pauli": "HAMBURG", "Hamburger SV": "HAMBURG", "Hamburg SV": "HAMBURG",
+               "Bayern Munich": "MUNICH", "FC Bayern Munich": "MUNICH"}
+
+
+def _dateline_city(league, game, summ):
+    """The city for the wire-story dateline: BOSTON (Ticker) --"""
+    venue = ((summ.get("gameInfo") or {}).get("venue") or {})
+    city = (venue.get("address") or {}).get("city", "")
+    home = game["home"]
+    if not city and league == "bun":
+        name = home["name"]
+        city = SOCCER_CITY.get(name) or next(
+            (w for w in reversed(name.split())
+             if not (w.isupper() and len(w) <= 4) and not w.rstrip(".").isdigit()), name)
+    if not city:
+        full, short = home["name"], home.get("short") or ""
+        city = full[: -len(short)].strip() if short and full.endswith(short) else full
+    return city.upper()
+
+
+def _last5(summ, abbrev):
+    for tf in summ.get("lastFiveGames") or []:
+        if (tf.get("team") or {}).get("abbreviation", "") == abbrev:
+            return "".join(e.get("gameResult", "") for e in tf.get("events") or []
+                           if e.get("gameResult"))
+    return ""
+
+
+def _standing_rank(sections, abbrev):
+    for title, cols, rows, keys in sections or []:
+        if abbrev in keys:
+            return ordinal_word(rows[keys.index(abbrev)][0]), title.split("  ·  ")[0]
+    return "", ""
+
+
+def _retro_headline(league, game, summ):
+    a, h = game["away"], game["home"]
+    an, hn = a.get("short") or a["name"], h.get("short") or h["name"]
+    soccer = league == "bun"
+    if game["kind"] == "live":
+        return f"{an}, {hn} battle it out"
+    fa, fh = _last5(summ, a["abbrev"]), _last5(summ, h["abbrev"])
+    hot = lambda f: len(f) >= 4 and f.count("W") >= 4
+    cold = lambda f: len(f) >= 4 and f.count("W") <= 1
+    if hot(fh) and hot(fa):
+        return f"Hot {an} and {hn} square off"
+    if hot(fh):
+        return f"Red-hot {hn} welcome {an}"
+    if hot(fa):
+        return f"Surging {an} visit {hn}"
+    if cold(fh):
+        return f"Slumping {hn} look to right ship against {an}"
+    if cold(fa):
+        return f"Struggling {an} look for a spark against {hn}"
+    return f"{hn} welcome {an}" if soccer else f"{an} visit {hn}"
+
+
+def build_pregame_retro(league, game, data, fav_key="", race=None):
+    """The same preview, rewritten like a 1990s sports-wire story. Pieces:
+    'headline', 'byline', 'updated', 'lede' (dateline|text), 'tape' (agate
+    lines), 'rule', 'h2', 'li', 'p', 'link', 'dim', 'end'."""
+    modern = (build_f1_pregame(race, data, fav_key) if race
+              else build_pregame(league, game, data, fav_key))
+    summ = data.get("summary") or {}
+    out = []
+    if race:
+        circ = race.get("Circuit") or {}
+        loc = circ.get("Location") or {}
+        place = loc.get("locality") or loc.get("country") or ""
+        out.append(("headline", f"Formula One circus rolls into {place}" if place
+                    else f"{race.get('raceName', 'Grand Prix')} preview"))
+        city = ", ".join(x for x in ((loc.get("locality") or "").upper(), loc.get("country"))
+                         if x) or "RACE DAY"
+    else:
+        out.append(("headline", _retro_headline(league, game, summ)))
+        city = _dateline_city(league, game, summ)
+    out.append(("byline", "By TICKER WIRE SERVICES"))
+    out.append(("updated", "Updated: " + datetime.now().strftime("%A, %B %d, %I:%M %p")
+                .replace(" 0", " ")))
+    body = list(modern[1:])
+    lede = body.pop(0)[1] if body and body[0][0] == "p" else ""
+    if lede:
+        out.append(("lede", f"{city} (Ticker) -- |{lede}"))
+
+    # The agate box: records side by side in a fixed-width font.
+    if not race:
+        comp = ((summ.get("header") or {}).get("competitions") or [{}])[0]
+        by_side = {c.get("homeAway"): c for c in comp.get("competitors") or []}
+        cols = []
+        for s_ in ("away", "home"):
+            t = game[s_]
+            rec = _rec(by_side.get(s_, {}), "total") or next(
+                (x.replace("Record ", "") for x in [t.get("extra", "")]
+                 if x.startswith("Record")), "")
+            split = _rec(by_side.get(s_, {}), "road" if s_ == "away" else "home")
+            rank, _grp = _standing_rank(data.get("standings"), t["abbrev"])
+            cols.append({"name": (t["abbrev"] + ("*" if t["abbrev"] == fav_key else "")),
+                         "Record": rec, "Home/Road": split,
+                         "Last 5": _last5(summ, t["abbrev"]), "Standing": rank})
+        rows = [r for r in ("Record", "Home/Road", "Last 5", "Standing")
+                if any(c[r] for c in cols)]
+        if rows:
+            w, lw = 10, 18
+            lines = ["TALE OF THE TAPE".ljust(lw) + "".join(c["name"].rjust(w) for c in cols)]
+            lines += [r.ljust(lw) + "".join((c[r] or "--").rjust(w) for c in cols)
+                      for r in rows]
+            if any(c["name"].endswith("*") for c in cols):
+                lines.append("* your team".ljust(lw + 2 * w))
+            out.append(("tape", "\n".join(lines)))
+
+    for style, text in body:
+        if style == "h2":
+            out.append(("rule", ""))
+            head = RETRO_HEADS.get(text, text.replace("  ★", "").upper())
+            out.append(("h2", head + ("  (YOUR TEAM)" if text.endswith("★") else "")))
+        else:
+            out.append((style, text.replace("ESPN's matchup predictor", "The computer")))
+    out.append(("end", "-- TICKER --"))
+    return out
+
+
 class FavoriteToast:
     """Small pop-up near the bottom-right corner: your team plays today."""
     W, H = 380, 128
@@ -4595,23 +4728,51 @@ class FavoriteToast:
 
 
 class PregameWindow:
-    def __init__(self, ticker, league, game, race=None):
+    """The pregame write-up. Two looks: the modern dark one, and a 1990s
+    sports-website edition. The choice is remembered (cfg 'pregame_style')."""
+    SILVER, NAVY, LINK, VISITED = "#c0c0c0", "#000080", "#0000ee", "#551a8b"
+
+    def __init__(self, ticker, league, game, race=None, data=None, geometry=None):
         self.ticker, self.league, self.game, self.race = ticker, league, game, race
-        self.alive = True
+        self.alive, self.data, self.rules = True, None, []
+        self.retro = ticker.cfg.get("pregame_style") == "retro"
         root = ticker.root
         style_once(root)
-        self.top = tk.Toplevel(root, bg=BG)
+        self.top = tk.Toplevel(root, bg=self.SILVER if self.retro else BG)
         w, h = int(720 * ticker.scale), int(680 * ticker.scale)
-        self.top.geometry(f"{w}x{h}+{(root.winfo_screenwidth() - w) // 2}+"
-                          f"{(root.winfo_screenheight() - h) // 2}")
+        self.top.geometry(geometry or f"{w}x{h}+{(root.winfo_screenwidth() - w) // 2}+"
+                                      f"{(root.winfo_screenheight() - h) // 2}")
         name = race.get("raceName", "F1") if race else             f"{game['away']['abbrev']} @ {game['home']['abbrev']}"
-        self.top.title(f"Pregame: {name}")
+        self.top.title(("Ticker Sports Wire - Pregame: " if self.retro else "Pregame: ") + name)
         self.top.protocol("WM_DELETE_WINDOW", self.close)
         self.top.bind("<Escape>", lambda e: self.close())
         self.top.attributes("-topmost", True)
         self.top.after(400, lambda: self.alive and self.top.attributes("-topmost", False))
-        tk.Label(self.top, text=f"{LEAGUES[league]['name'].upper()}  ·  PREGAME", bg=BG,
-                 fg=FG_DIM, font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=20, pady=(14, 0))
+        if self.retro:
+            self._chrome_retro()
+        else:
+            self._chrome_modern()
+        self.box.insert("end", "Putting the preview together…", "dim")
+        self.box.configure(state="disabled")
+        if data is not None:
+            self.top.after(10, lambda: self._got(data))
+        elif race:
+            ticker.worker.run(lambda: self._fetch_f1(race), self._got, self._fail)
+        else:
+            ticker.worker.run(lambda: fetch_pregame(league, game), self._got, self._fail)
+
+    # ---- window chrome ----
+    def _chrome_modern(self):
+        head = tk.Frame(self.top, bg=BG)
+        head.pack(fill="x", padx=20, pady=(14, 0))
+        tk.Label(head, text=f"{LEAGUES[self.league]['name'].upper()}  ·  PREGAME", bg=BG,
+                 fg=FG_DIM, font=("Segoe UI", 9, "bold")).pack(side="left")
+        sw = tk.Label(head, text="📼 1990s edition", bg=BG, fg=FG_DIM, cursor="hand2",
+                      font=("Segoe UI", 9))
+        sw.pack(side="right")
+        sw.bind("<Button-1>", lambda e: self.switch())
+        sw.bind("<Enter>", lambda e: sw.configure(fg=ACCENT))
+        sw.bind("<Leave>", lambda e: sw.configure(fg=FG_DIM))
         self.box = tk.Text(self.top, bg=BG, fg=FG, relief="flat", wrap="word",
                            font=("Segoe UI", 10), padx=20, pady=8, spacing1=2, spacing3=3,
                            cursor="arrow")
@@ -4619,23 +4780,85 @@ class PregameWindow:
         self.box.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         self.box.pack(fill="both", expand=True)
-        self.box.tag_configure("h1", font=("Segoe UI", 16, "bold"), foreground=FG, spacing3=8)
-        self.box.tag_configure("h2", font=("Segoe UI", 11, "bold"), foreground=ACCENT,
-                               spacing1=12)
-        self.box.tag_configure("p", font=("Segoe UI", 10))
-        self.box.tag_configure("li", lmargin1=8, lmargin2=24)
-        self.box.tag_configure("dim", foreground=FG_DIM)
-        self.box.tag_configure("link", foreground="#7ab8ff", underline=True)
-        self.box.insert("end", "Putting the preview together…", "dim")
-        self.box.configure(state="disabled")
-        fav = ticker.cfg.get("favorites", {}).get(league, "")
-        if race:
-            ticker.worker.run(lambda: self._fetch_f1(race), lambda d: self._show(
-                build_f1_pregame(race, d, fav)), self._fail)
-        else:
-            ticker.worker.run(lambda: fetch_pregame(league, game), lambda d: self._show(
-                build_pregame(league, game, d, fav)), self._fail)
+        b = self.box
+        b.tag_configure("h1", font=("Segoe UI", 16, "bold"), foreground=FG, spacing3=8)
+        b.tag_configure("h2", font=("Segoe UI", 11, "bold"), foreground=ACCENT, spacing1=12)
+        b.tag_configure("p", font=("Segoe UI", 10))
+        b.tag_configure("li", lmargin1=8, lmargin2=24)
+        b.tag_configure("dim", foreground=FG_DIM)
+        b.tag_configure("link", foreground="#7ab8ff", underline=True)
 
+    def _chrome_retro(self):
+        top = self.top
+        mast = tk.Frame(top, bg="black")
+        mast.pack(fill="x")
+        heavy = ("Arial Black", "italic") if "Arial Black" in tkfont.families(top) \
+            else ("Arial", "bold italic")
+        word = tk.Frame(mast, bg="black")
+        word.pack(side="left", padx=(14, 0), pady=(8, 4))
+        tk.Label(word, text="TICKER", bg="black", fg="white",
+                 font=(heavy[0], 22, heavy[1])).pack(side="left")
+        tk.Label(word, text="SPORTS WIRE", bg="black", fg="#ffcc00",
+                 font=(heavy[0], 13, heavy[1])).pack(side="left", padx=(6, 0), pady=(8, 0))
+        tk.Label(mast, text="ONLINE SPORTS\nNEWS SERVICE", bg="black", fg="#999999",
+                 font=("Arial", 7, "bold"), justify="right").pack(side="right", padx=14)
+        nav = tk.Frame(top, bg="#b00000")
+        nav.pack(fill="x")
+        leagues = ["NHL", "NFL", "MLB", "NBA", "BUNDESLIGA", "F1"]
+        cur = LEAGUES[self.league]["name"].upper()
+        for i, n in enumerate(["SCORES"] + leagues + ["STANDINGS"]):
+            if i:
+                tk.Label(nav, text="|", bg="#b00000", fg="#ff8080",
+                         font=("Verdana", 7, "bold")).pack(side="left")
+            tk.Label(nav, text=n, bg="#b00000", fg="#ffff66" if n == cur else "white",
+                     font=("Verdana", 7, "bold")).pack(side="left", padx=4, pady=3)
+        strip = tk.Frame(top, bg=self.SILVER, bd=2, relief="raised")
+        strip.pack(fill="x")
+        tk.Label(strip, text=f"{cur} PREGAME REPORT", bg=self.SILVER, fg="black",
+                 font=("Arial", 8, "bold")).pack(side="left", padx=8, pady=2)
+        sw = tk.Label(strip, text="[ Modern edition ]", bg=self.SILVER, fg=self.LINK,
+                      cursor="hand2", font=("Arial", 8, "underline"))
+        sw.pack(side="right", padx=8)
+        sw.bind("<Button-1>", lambda e: self.switch())
+        tk.Label(strip, text=date.today().strftime("%A, %B %d, %Y").replace(" 0", " "),
+                 bg=self.SILVER, fg="black", font=("Arial", 8)).pack(side="right", padx=8)
+        body = tk.Frame(top, bg=self.SILVER)
+        body.pack(fill="both", expand=True, padx=6, pady=6)
+        self.box = tk.Text(body, bg="white", fg="black", wrap="word", bd=2, relief="sunken",
+                           font=("Times New Roman", 12), padx=18, pady=10, spacing1=1,
+                           spacing3=3, cursor="arrow", highlightthickness=0)
+        sb = tk.Scrollbar(body, orient="vertical", command=self.box.yview)
+        self.box.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.box.pack(fill="both", expand=True)
+        self.box.bind("<Configure>", self._size_rules)
+        b = self.box
+        b.tag_configure("headline", font=("Times New Roman", 22, "bold"), spacing3=2)
+        b.tag_configure("new", font=("Arial", 8, "bold"), foreground="white",
+                        background="#cc0000")
+        b.tag_configure("byline", font=("Arial", 9, "bold"), foreground="#333333", spacing1=4)
+        b.tag_configure("updated", font=("Arial", 8, "italic"), foreground="#666666",
+                        spacing3=10)
+        b.tag_configure("dateline", font=("Times New Roman", 12, "bold"))
+        b.tag_configure("p", font=("Times New Roman", 12), spacing3=8)
+        b.tag_configure("tape", font=("Courier New", 10), background="#ffffcc",
+                        lmargin1=12, lmargin2=12, spacing1=0, spacing3=0)
+        b.tag_configure("tapehead", font=("Courier New", 10), foreground="white",
+                        background=self.NAVY, lmargin1=12, spacing1=6)
+        b.tag_configure("h2", font=("Arial", 10, "bold"), foreground="#990000", spacing1=2,
+                        spacing3=4)
+        b.tag_configure("li", font=("Times New Roman", 12), lmargin1=14, lmargin2=30)
+        b.tag_configure("dim", font=("Times New Roman", 12, "italic"), foreground="#555555")
+        b.tag_configure("link", foreground=self.LINK, underline=True)
+        b.tag_configure("visited", foreground=self.VISITED)
+        b.tag_configure("end", font=("Courier New", 10, "bold"), justify="center",
+                        spacing1=12, spacing3=6)
+        b.tag_configure("footer", font=("Arial", 8), foreground="#444444", justify="center")
+        b.tag_configure("counter", font=("Courier New", 10, "bold"), foreground="#33ff33",
+                        background="black")
+        b.tag_configure("center", justify="center")
+
+    # ---- data ----
     @staticmethod
     def _fetch_f1(race):
         out = {}
@@ -4649,9 +4872,43 @@ class PregameWindow:
                 out[key] = {}
         return out
 
+    def _got(self, data):
+        if not self.alive:
+            return
+        self.data = data
+        fav = self.ticker.cfg.get("favorites", {}).get(self.league, "")
+        if self.retro:
+            self._show_retro(build_pregame_retro(self.league, self.game, data, fav, self.race))
+        elif self.race:
+            self._show(build_f1_pregame(self.race, data, fav))
+        else:
+            self._show(build_pregame(self.league, self.game, data, fav))
+
     def _fail(self, e):
         if self.alive:
             self._show([("dim", "Couldn't load the preview right now. Try again in a minute.")])
+
+    def switch(self):
+        self.ticker.cfg["pregame_style"] = "modern" if self.retro else "retro"
+        save_config(self.ticker.cfg)
+        geo, data = self.top.geometry(), self.data
+        self.close()
+        PregameWindow(self.ticker, self.league, self.game, self.race, data=data, geometry=geo)
+
+    # ---- rendering ----
+    def _link(self, n, label, action, extra=()):
+        b = self.box
+        tag = f"link{n}"
+        b.insert("end", label, ("link", tag) + tuple(extra))
+
+        def click(e, t=tag):
+            if self.retro:
+                b.tag_raise("visited")
+                b.tag_add("visited", f"{t}.first", f"{t}.last")
+            action()
+        b.tag_bind(tag, "<Button-1>", click)
+        b.tag_bind(tag, "<Enter>", lambda e: b.configure(cursor="hand2"))
+        b.tag_bind(tag, "<Leave>", lambda e: b.configure(cursor="arrow"))
 
     def _show(self, pieces):
         if not self.alive:
@@ -4664,15 +4921,102 @@ class PregameWindow:
                 b.insert("end", "•  " + text + "\n", "li")
             elif style == "link":
                 label, _, href = text.partition("|")
-                tag = f"link{n}"
-                b.insert("end", label + "\n", ("link", tag))
                 if href:
-                    b.tag_bind(tag, "<Button-1>", lambda e, u=href: webbrowser.open(u))
-                    b.tag_bind(tag, "<Enter>", lambda e: b.configure(cursor="hand2"))
-                    b.tag_bind(tag, "<Leave>", lambda e: b.configure(cursor="arrow"))
+                    self._link(n, label, lambda u=href: webbrowser.open(u))
+                    b.insert("end", "\n")
+                else:
+                    b.insert("end", label + "\n", "link")
             else:
                 b.insert("end", text + "\n", style)
         b.configure(state="disabled")
+
+    def _rule(self):
+        f = tk.Frame(self.box, height=2, bd=1, relief="sunken", bg=self.SILVER)
+        self.rules.append(f)
+        self.box.window_create("end", window=f, pady=6)
+        self.box.insert("end", "\n")
+
+    def _size_rules(self, e=None):
+        w = max(50, self.box.winfo_width() - 2 * 18 - 12)
+        for f in self.rules:
+            try:
+                f.configure(width=w)
+            except tk.TclError:
+                pass
+
+    def _show_retro(self, pieces):
+        if not self.alive:
+            return
+        b = self.box
+        b.configure(state="normal")
+        b.delete("1.0", "end")
+        self.rules = []
+        for n, (style, text) in enumerate(pieces):
+            if style == "headline":
+                b.insert("end", text + "  ", "headline")
+                b.insert("end", " NEW! ", "new")
+                b.insert("end", "\n", "headline")
+            elif style == "lede":
+                dl, _, rest = text.partition("|")
+                b.insert("end", dl, ("p", "dateline"))
+                b.insert("end", " " + rest + "\n", "p")
+            elif style == "tape":
+                lines = text.split("\n")
+                width = max(len(x) for x in lines) + 2
+                b.insert("end", " " + lines[0].ljust(width - 1) + "\n", "tapehead")
+                for x in lines[1:]:
+                    b.insert("end", " " + x.ljust(width - 1) + "\n", "tape")
+            elif style == "rule":
+                self._rule()
+            elif style == "h2":
+                b.insert("end", "» " + text + "\n", "h2")
+            elif style == "li":
+                b.insert("end", "•  " + text + "\n", "li")
+            elif style == "link":
+                label, _, href = text.partition("|")
+                if href:
+                    b.insert("end", "•  ", "li")
+                    self._link(n, label, lambda u=href: webbrowser.open(u), ("li",))
+                    b.insert("end", "\n", "li")
+                else:
+                    b.insert("end", "•  " + label + "\n", "li")
+            else:
+                b.insert("end", text + "\n", style if style in ("end", "dim", "p") else "p")
+        # The footer, as it would have looked on a 1996 sports site.
+        self._rule()
+        b.insert("end", "[ ", "center")
+        self._link(900, "Game stats", self._open_stats, ("center",))
+        b.insert("end", " | ", "center")
+        self._link(901, "Modern edition", self.switch, ("center",))
+        b.insert("end", " | ", "center")
+        self._link(902, "Close window", self.close, ("center",))
+        b.insert("end", " ]\n\n", "center")
+        seed = str((self.race or {}).get("raceName") or (self.game or {}).get("id") or "")
+        hits = 1000 + sum(ord(c) * (i + 7) for i, c in enumerate(seed)) * 37 % 900000
+        b.insert("end", "You are visitor number  ", "footer")
+        b.insert("end", f" {hits:07d} ", "counter")
+        b.insert("end", "\n\n", "footer")
+        b.insert("end", "Best viewed with Netscape Navigator 3.0 at 800 x 600.\n"
+                        "Copyright © 1996 Ticker Sports Wire. All rights reserved.\n",
+                 "footer")
+        b.configure(state="disabled")
+        self.top.after(50, self._size_rules)
+        self._blink(True)
+
+    def _blink(self, on):
+        if not self.alive:
+            return
+        try:
+            self.box.tag_configure("new", foreground="white" if on else "#cc0000")
+        except tk.TclError:
+            return
+        self.top.after(600, lambda: self._blink(not on))
+
+    def _open_stats(self):
+        if self.race:
+            self.ticker.open_f1(self.race)
+        else:
+            self.ticker.open_game(self.game)
 
     def close(self):
         self.alive = False

@@ -4,6 +4,25 @@ All notable changes to the Sports Ticker. Newest first.
 Version numbers: **major.minor.patch**. A major bump means a big change in
 what the app is, minor means new features, and patch means fixes and small tweaks.
 
+## 2.12.0 — 2026-12-01
+### Added
+- **1990s edition of the pregame write-up.** Click **📼 1990s edition** at the
+  top of any write-up to see it styled like a mid-'90s sports website:
+  - a black-and-red masthead with a league navigation bar, and a white page
+    with Times New Roman text and blue underlined links;
+  - a wire-story headline with a blinking **NEW!** tag (e.g. "Red-hot Bills
+    welcome Chiefs"), a byline, and a dateline lede ("BUFFALO (Ticker) --");
+  - a **Tale of the Tape** box comparing both teams' records, home/road
+    records, last five games and standing;
+  - the same sections with '90s headings: Standings Watch, Streak Watch,
+    Series Notes, Keys to the Game, Injury Report, The Line, Related Links
+    (The Grid and Title Chase for F1);
+  - a footer with links to the game stats, the modern edition and closing the
+    window, a visitor counter and a "Best viewed with Netscape Navigator" note.
+- **Modern edition** (at the top or bottom of the page) switches back. The
+  write-up remembers which edition you used last, including when it opens from
+  a game-day pop-up.
+
 ## 2.11.0 — 2026-12-01
 ### Added
 - **Favorite teams:** right-click → **Favorite teams…** lets you pick one team
