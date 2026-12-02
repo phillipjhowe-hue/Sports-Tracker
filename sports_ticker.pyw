@@ -1,7 +1,7 @@
 """
 Sports Score Ticker for Windows  (NHL · NFL · MLB · NBA · Bundesliga · F1)
 --------------------------------------------------------------------------
-Version 2.10.0 (see CHANGELOG.md for the history of changes)
+Version 2.11.0 (see CHANGELOG.md for the history of changes)
 
 An always-on-top bar that scrolls every game for the day in the league you
 pick. Click any game for its full stats: line score, team stats, scoring
@@ -54,7 +54,7 @@ from tkinter import messagebox, ttk
 NHL_API = "https://api-web.nhle.com/v1"
 ESPN_API = "https://site.api.espn.com/apis/site/v2/sports"
 JOLPICA = "https://api.jolpi.ca/ergast/f1"
-APP_VERSION = "2.10.0"
+APP_VERSION = "2.11.0"
 USER_AGENT = f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) SportsTicker/{APP_VERSION}"
 
 # ---------------------------------------------------------------- theme ----
@@ -652,7 +652,8 @@ CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "S
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 DEFAULT_CONFIG = {"league": "nhl", "position": "top", "y": None, "speed": 2, "scroll": True,
                   "topmost": True, "direction": "ltr", "reserve": True, "yt_channels": {},
-                  "f1_token": ""}
+                  "f1_token": "", "favorites": {}, "fav_names": {}, "fav_alerts_on": True,
+                  "fav_alerted": {}}
 
 
 def load_config():
@@ -1252,6 +1253,8 @@ class Ticker:
         self.detail_windows = {}
         self.standings_cache = {}     # league -> (timestamp, sections)
         self.leaders_cache = {}       # league -> (timestamp, sections)
+        self.toasts = []              # favorite-team pop-ups on screen
+        self.fav_job = None
         self.f1 = None                # {"race": ..., "next": ...} for the F1 ticker
         self.f1_round = None          # None = latest race; else (season, round)
         self.f1_live = None           # live race state while a race/sprint is on
@@ -1358,6 +1361,7 @@ class Ticker:
         self.refresh()
         self._animate()
         self.root.after(1500, self._watch_screen)
+        self.root.after(4000, self.check_favorites)
 
     # ---- league selection ---------------------------------------------------
     def _build_league_menu(self):
@@ -1645,6 +1649,8 @@ class Ticker:
         self.top_var = tk.BooleanVar(value=self.cfg["topmost"])
         m.add_checkbutton(label="Always on top", variable=self.top_var,
                           command=self._toggle_topmost)
+        m.add_command(label="Favorite teams…", command=self.favorites_dialog)
+        m.add_command(label="My teams today", command=lambda: self.check_favorites(force=True))
         m.add_command(label="F1 live timing sign-in…", command=self.f1_signin_dialog)
         m.add_separator()
         m.add_command(label="Uninstall Sports Ticker…", command=self.uninstall)
@@ -2433,6 +2439,8 @@ class Ticker:
             i = c.create_text(x, cy, text=t["abbrev"], anchor="w", font=self.f_abbr, fill=fg,
                               tags=tags)
             x = c.bbox(i)[2] + 6 * u
+            if t["abbrev"] and self.cfg.get("favorites", {}).get(g["league"]) == t["abbrev"]:
+                x = self._draw_star(x, cy - 7 * u, 5 * u, tags) + 6 * u
             if started:
                 i = c.create_text(x, cy, text=str(t["score"]), anchor="w", font=self.f_score,
                                   fill=fg, tags=tags)
@@ -2462,6 +2470,172 @@ class Ticker:
         c.tag_bind(tag, "<Enter>", lambda e, t=tag: self._hover(t, True))
         c.tag_bind(tag, "<Leave>", lambda e, t=tag: self._hover(t, False))
         return x + 1
+
+    def _draw_star(self, x, cy, r, tags):
+        """Small gold star (drawn, so it shows whatever fonts are installed)."""
+        import math
+        pts = []
+        for k in range(10):
+            ang = -math.pi / 2 + k * math.pi / 5
+            rad = r if k % 2 == 0 else r * 0.45
+            pts += [x + r + rad * math.cos(ang), cy + r + rad * math.sin(ang)]
+        self.canvas.create_polygon(pts, fill="#ffd166", outline="", tags=tags)
+        return x + 2 * r
+
+    # ---- favorite teams ---------------------------------------------------------
+    def favorites_dialog(self):
+        win = getattr(self, "_fav_win", None)
+        if win is not None and win.winfo_exists():
+            win.lift()
+            return
+        style_once(self.root)
+        win = tk.Toplevel(self.root, bg=BG)
+        self._fav_win = win
+        win.title("Favorite teams")
+        w, h = int(520 * self.scale), int(420 * self.scale)
+        win.geometry(f"{w}x{h}+{(self.root.winfo_screenwidth() - w) // 2}+"
+                     f"{(self.root.winfo_screenheight() - h) // 2}")
+        win.attributes("-topmost", True)
+        win.after(400, lambda: win.winfo_exists() and win.attributes("-topmost", False))
+        tk.Label(win, text="Favorite teams", font=("Segoe UI", 15, "bold"), bg=BG,
+                 fg=FG).pack(anchor="w", padx=18, pady=(16, 2))
+        tk.Label(win, text="Pick one team per sport. On days they play, a pop-up tells you, "
+                           "with a pregame write-up of the matchup. Favorites also get a gold "
+                           "star on the ticker.", bg=BG, fg=FG_DIM, font=("Segoe UI", 9),
+                 wraplength=w - 36, justify="left").pack(anchor="w", padx=18)
+        grid = tk.Frame(win, bg=BG)
+        grid.pack(fill="x", padx=18, pady=12)
+        favs = dict(self.cfg.get("favorites") or {})
+        names = dict(self.cfg.get("fav_names") or {})
+        boxes = {}
+        NONE = "— None —"
+        for r, (key, lg) in enumerate(LEAGUES.items()):
+            tk.Label(grid, text=lg["name"] + (" team" if key == "f1" else ""), bg=BG, fg=FG,
+                     font=("Segoe UI", 10, "bold"), width=12, anchor="w").grid(
+                row=r, column=0, sticky="w", pady=4)
+            var = tk.StringVar(value=names.get(key) or (favs.get(key) or NONE))
+            cb = ttk.Combobox(grid, textvariable=var, state="disabled", width=34,
+                              values=[NONE])
+            cb.grid(row=r, column=1, sticky="w", pady=4)
+            boxes[key] = {"var": var, "cb": cb, "teams": []}
+
+            def loaded(teams, key=key):
+                if not win.winfo_exists():
+                    return
+                bx = boxes[key]
+                bx["teams"] = teams
+                bx["cb"].configure(values=[NONE] + [n for _, n in teams], state="readonly")
+                cur = favs.get(key)
+                match = next((n for k, n in teams if k == cur), None)
+                bx["var"].set(match or NONE)
+
+            def failed(e, key=key):
+                if win.winfo_exists():
+                    boxes[key]["cb"].configure(values=[NONE, "(couldn't load teams — "
+                                                             "reopen to retry)"])
+            self.worker.run(lambda key=key: fetch_team_list(key), loaded, failed)
+        alerts = tk.BooleanVar(value=self.cfg.get("fav_alerts_on", True))
+        tk.Checkbutton(win, text="Pop up an alert on days my teams play", variable=alerts,
+                       bg=BG, fg=FG, selectcolor=BG_PANEL, activebackground=BG,
+                       activeforeground=FG, font=("Segoe UI", 10)).pack(anchor="w", padx=14)
+
+        def save():
+            for key, bx in boxes.items():
+                choice = bx["var"].get()
+                hit = next(((k, n) for k, n in bx["teams"] if n == choice), None)
+                if hit:
+                    favs[key], names[key] = hit
+                elif choice == NONE:
+                    favs.pop(key, None)
+                    names.pop(key, None)
+            self.cfg["favorites"], self.cfg["fav_names"] = favs, names
+            self.cfg["fav_alerts_on"] = alerts.get()
+            save_config(self.cfg)
+            win.destroy()
+            self.redraw()
+            if alerts.get():
+                self.check_favorites(force=True)
+
+        btns = tk.Frame(win, bg=BG)
+        btns.pack(fill="x", padx=18, pady=14)
+        for label, cmd, bg in (("Save", save, ACCENT), ("Cancel", win.destroy, "#3a4656")):
+            b = tk.Label(btns, text=label, bg=bg, fg="white", font=("Segoe UI", 10, "bold"),
+                         padx=14, pady=5, cursor="hand2")
+            b.pack(side="left", padx=(0, 8))
+            b.bind("<Button-1>", lambda e, c=cmd: c())
+        win.bind("<Escape>", lambda e: win.destroy())
+
+    def check_favorites(self, force=False):
+        """Look up today's games for every favorite team; pop up an alert for
+        each one that plays today (once per game per day, unless forced)."""
+        if self.fav_job:
+            try:
+                self.root.after_cancel(self.fav_job)
+            except tk.TclError:
+                pass
+        now = datetime.now()
+        midnight = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
+        wait = min(30 * 60, int((midnight - now).total_seconds()) + 60)
+        self.fav_job = self.root.after(wait * 1000, self.check_favorites)
+        favs = {k: v for k, v in (self.cfg.get("favorites") or {}).items() if v and k in LEAGUES}
+        if not favs or (not force and not self.cfg.get("fav_alerts_on", True)):
+            return
+        today = date.today()
+        found = []
+        pending = {"n": len(favs)}
+
+        def finish():
+            pending["n"] -= 1
+            if pending["n"] == 0 and force and not found:
+                self._no_favorites_today()
+
+        for league, team in favs.items():
+            def work(league=league, team=team):
+                if LEAGUES[league]["provider"] == "f1":
+                    d = fetch_json(f"{JOLPICA}/current/next.json")
+                    races = ((d.get("MRData") or {}).get("RaceTable") or {}).get("Races") or []
+                    r = races[0] if races else None
+                    st = f1_start(r) if r else None
+                    return ("race", r) if st and st.astimezone().date() == today else None
+                data = fetch_json(self._scores_url(league, today))
+                for g in self._normalize(data, league):
+                    if team in (g["away"]["abbrev"], g["home"]["abbrev"]):
+                        return ("game", g)
+                return None
+
+            def done(res, league=league):
+                if res:
+                    kind, obj = res
+                    if kind == "game" and obj["kind"] in ("final", "ppd") and not force:
+                        res = None
+                    else:
+                        found.append(res)
+                        self._favorite_alert(league, kind, obj, force)
+                finish()
+            self.worker.run(work, done, lambda e: finish())
+
+    def _favorite_alert(self, league, kind, obj, force):
+        today = date.today().isoformat()
+        ident = f"{league}:{obj.get('id') or obj.get('round')}"
+        log = self.cfg.setdefault("fav_alerted", {})
+        for k in list(log):            # keep only today's record
+            if k != today:
+                log.pop(k)
+        if ident in log.get(today, []) and not force:
+            return
+        if any(t.league == league for t in self.toasts):
+            return
+        log.setdefault(today, []).append(ident)
+        save_config(self.cfg)
+        if kind == "race":
+            FavoriteToast(self, league, None, race=obj)
+        else:
+            FavoriteToast(self, league, obj)
+
+    def _no_favorites_today(self):
+        if not (self.cfg.get("favorites") or {}):
+            return
+        messagebox.showinfo("My teams today", "None of your favorite teams play today.")
 
     def _hover(self, tag, on):
         for item in self.canvas.find_withtag(tag):
@@ -2606,6 +2780,17 @@ def style_once(root):
                  font=("Segoe UI", 10, "bold"))
     st.configure("Vertical.TScrollbar", background=BG_PANEL, troughcolor=BG,
                  arrowcolor=FG_DIM, bordercolor=BG)
+    st.configure("TCombobox", fieldbackground="#0b1017", background="#26344a",
+                 foreground=FG, arrowcolor=FG, bordercolor=SEP, lightcolor=SEP, darkcolor=SEP)
+    st.map("TCombobox",
+           fieldbackground=[("readonly", "#0b1017"), ("disabled", BG_PANEL)],
+           foreground=[("readonly", FG), ("disabled", FG_DIM)],
+           selectbackground=[("readonly", "#0b1017")], selectforeground=[("readonly", FG)],
+           background=[("active", "#33465c")])
+    root.option_add("*TCombobox*Listbox.background", "#0b1017")
+    root.option_add("*TCombobox*Listbox.foreground", FG)
+    root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+    root.option_add("*TCombobox*Listbox.selectForeground", "white")
 
 
 LEFT_KEYS = ("name", "team", "desc", "goal", "stat", "player", "play")
@@ -4005,6 +4190,493 @@ class F1Window:
         self.alive = False
         self.top.destroy()
         self.ticker.detail_windows.pop(self.key, None)
+
+
+# ------------------------------------------------------------- favorites ---
+def fetch_team_list(league):
+    """[(key, display name)] for the favorite-team picker. Key is the team
+    abbreviation used on the ticker (F1: the constructor id)."""
+    lg = LEAGUES[league]
+    if lg["provider"] == "nhl":
+        teams = list(NHL_TEAM_NAMES.items())
+    elif lg["provider"] == "f1":
+        d = fetch_json(f"{JOLPICA}/current/constructors.json")
+        cons = ((d.get("MRData") or {}).get("ConstructorTable") or {}).get("Constructors") or []
+        teams = [(c.get("constructorId", ""), c.get("name", "")) for c in cons]
+    else:
+        d = fetch_json(f"{ESPN_API}/{lg['espn']}/teams?limit=200")
+        teams = []
+        for sp in d.get("sports") or []:
+            for lgx in sp.get("leagues") or []:
+                for t in lgx.get("teams") or []:
+                    tm = t.get("team") or t
+                    if tm.get("abbreviation") and tm.get("displayName"):
+                        teams.append((tm["abbreviation"], tm["displayName"]))
+    return sorted({k: n for k, n in teams if k and n}.items(), key=lambda kv: kv[1])
+
+
+def ordinal_word(n):
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return str(n)
+    if 10 <= n % 100 <= 20:
+        return f"{n}th"
+    return f"{n}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th') }"
+
+
+def _rec(competitor, kind):
+    for r in competitor.get("record") or competitor.get("records") or []:
+        if isinstance(r, dict) and (r.get("type") == kind or r.get("name", "").lower() == kind):
+            return r.get("summary") or r.get("displayValue") or ""
+    return ""
+
+
+def _standing_line(sections, abbrev):
+    for title, cols, rows, keys in sections or []:
+        if abbrev in keys:
+            i = keys.index(abbrev)
+            name = title.split("  ·  ")[0]
+            return f"{ordinal_word(rows[i][0])} in the {name}"
+    return ""
+
+
+def espn_event_for(league, game):
+    """ESPN's event id for a game (NHL games come from the NHL's own feed)."""
+    if LEAGUES[league]["provider"] == "espn":
+        return game["id"]
+    st = parse_utc(game.get("start"))
+    day = (st.astimezone() if st else datetime.now()).strftime("%Y%m%d")
+    data = fetch_json(f"{ESPN_API}/{LEAGUES[league]['espn']}/scoreboard?dates={day}")
+    want = {NHL_TO_ESPN.get(game[s_]["abbrev"], game[s_]["abbrev"].lower()).upper()
+            for s_ in ("away", "home")}
+    for ev in data.get("events") or []:
+        comp = (ev.get("competitions") or [{}])[0]
+        got = {((c.get("team") or {}).get("abbreviation") or "").upper()
+               for c in comp.get("competitors") or []}
+        if want <= got:
+            return ev.get("id")
+    return None
+
+
+def fetch_pregame(league, game):
+    out = {"summary": {}, "standings": []}
+    try:
+        eid = espn_event_for(league, game)
+        if eid:
+            out["summary"] = fetch_json(
+                f"{ESPN_API}/{LEAGUES[league]['espn']}/summary?event={eid}")
+    except Exception:
+        pass
+    try:
+        out["standings"] = fetch_standings(league)
+    except Exception:
+        pass
+    return out
+
+
+def build_pregame(league, game, data, fav_key=""):
+    """Write the pregame preview as a list of (style, text) pieces:
+    'h1', 'h2', 'p', 'li', 'dim', 'link'."""
+    out = []
+    summ = data.get("summary") or {}
+    comp = ((summ.get("header") or {}).get("competitions") or [{}])[0]
+    by_side = {c.get("homeAway"): c for c in comp.get("competitors") or []}
+    away, home = game["away"], game["home"]
+    soccer = league == "bun"
+
+    def tag(t):
+        return t["name"] + ("  ★" if t["abbrev"] == fav_key else "")
+
+    out.append(("h1", f"{tag(away)}  at  {tag(home)}" if not soccer
+                else f"{tag(home)}  vs  {tag(away)}"))
+    st = parse_utc(game.get("start"))
+    when = ""
+    if st:
+        loc = st.astimezone()
+        part = "tonight" if loc.hour >= 17 else "today"
+        when = f"{part} at {local_time(game['start'])}"
+    venue = game.get("venue") or ((summ.get("gameInfo") or {}).get("venue") or {}).get("fullName", "")
+    rec = {s_: _rec(by_side.get(s_, {}), "total") or
+           next((x.replace("Record ", "") for x in [game[s_].get("extra", "")]
+                 if x.startswith("Record")), "") for s_ in ("away", "home")}
+
+    def with_rec(s_):
+        return f"{game[s_]['name']} ({rec[s_]})" if rec[s_] else game[s_]["name"]
+    verb = "kick off against" if soccer else "visit"
+    intro = (f"{with_rec('home')} host {with_rec('away')}" if soccer else
+             f"The {with_rec('away')} {verb} the {with_rec('home')}")
+    if when:
+        intro += f" {when}"
+    if venue:
+        intro += f" at {venue}"
+    intro += "."
+    if game.get("tv"):
+        intro += f" It's on {', '.join(game['tv'])}."
+    if game["kind"] == "live":
+        intro += f" The game is under way: {game['status']}."
+    out.append(("p", intro.replace("The The ", "The ")))
+
+    # Where they stand
+    lines = []
+    for s_ in ("away", "home"):
+        t = game[s_]
+        pos = _standing_line(data.get("standings"), t["abbrev"])
+        split = _rec(by_side.get(s_, {}), "road" if s_ == "away" else "home")
+        bits = [b for b in (pos, f"{split} {'on the road' if s_ == 'away' else 'at home'}"
+                            if split else "") if b]
+        if bits:
+            lines.append(f"{t['name']}: " + "; ".join(bits) + ".")
+    if lines:
+        out.append(("h2", "Where they stand"))
+        out += [("li", x) for x in lines]
+
+    # Recent form
+    form = []
+    for tf in summ.get("lastFiveGames") or []:
+        ab = (tf.get("team") or {}).get("abbreviation", "")
+        evs = tf.get("events") or []
+        res = [e.get("gameResult", "") for e in evs if e.get("gameResult")]
+        if not res:
+            continue
+        wins = res.count("W")
+        name = next((game[s_]["name"] for s_ in ("away", "home")
+                     if game[s_]["abbrev"] == ab), ab)
+        last = evs[0]
+        opp = (last.get("opponent") or {}).get("abbreviation", "")
+        word = {"W": "a win", "L": "a loss", "D": "a draw", "T": "a tie"}.get(
+            last.get("gameResult"), "")
+        tail = f", most recently {word} {last.get('atVs', 'vs')} {opp} ({last.get('score', '')})"             if word and opp else ""
+        form.append(f"{name} have won {wins} of their last {len(res)} "
+                    f"({' '.join(res)}){tail}.")
+    if form:
+        out.append(("h2", "Recent form"))
+        out += [("li", x) for x in form]
+
+    # Season series
+    for ss in summ.get("seasonseries") or []:
+        txt_ = ss.get("summary") or ss.get("description")
+        if txt_:
+            out.append(("h2", "Season series"))
+            out.append(("p", txt_ if txt_.endswith(".") else txt_ + "."))
+            break
+
+    # Players to watch
+    watch = []
+    for tl in summ.get("leaders") or []:
+        ab = (tl.get("team") or {}).get("abbreviation", "")
+        name = next((game[s_]["name"] for s_ in ("away", "home")
+                     if game[s_]["abbrev"] == ab), ab)
+        picks, seen = [], set()
+        for cat in (tl.get("leaders") or [])[:4]:
+            top = (cat.get("leaders") or [{}])[0]
+            who = (top.get("athlete") or {}).get("displayName", "")
+            if who and who not in seen:
+                seen.add(who)
+                picks.append(f"{who} ({top.get('displayValue', '')} "
+                             f"{cat.get('shortDisplayName') or cat.get('displayName', '')})"
+                             .replace(" )", ")"))
+        if picks:
+            watch.append(f"{name}: " + ", ".join(picks[:3]) + ".")
+    if watch:
+        out.append(("h2", "Players to watch"))
+        out += [("li", x) for x in watch]
+
+    # Injuries
+    inj = []
+    for ti in summ.get("injuries") or []:
+        ab = (ti.get("team") or {}).get("abbreviation", "")
+        name = next((game[s_]["name"] for s_ in ("away", "home")
+                     if game[s_]["abbrev"] == ab), ab)
+        items = []
+        for i_ in (ti.get("injuries") or [])[:5]:
+            who = (i_.get("athlete") or {}).get("displayName", "")
+            status = i_.get("status") or (i_.get("type") or {}).get("description", "")
+            what = (i_.get("details") or {}).get("type", "")
+            if who:
+                items.append(f"{who} ({status}{', ' + what.lower() if what else ''})")
+        if items:
+            inj.append(f"{name}: " + "; ".join(items) + ".")
+    if inj:
+        out.append(("h2", "Injury report"))
+        out += [("li", x) for x in inj]
+
+    # Odds and prediction
+    odds = []
+    pc = (summ.get("pickcenter") or summ.get("odds") or [{}])
+    pc = pc[0] if pc else {}
+    if pc.get("details"):
+        line = f"Line: {pc['details']}"
+        if pc.get("overUnder"):
+            line += f", over/under {pc['overUnder']}"
+        prov = (pc.get("provider") or {}).get("name")
+        odds.append(line + (f" ({prov})." if prov else "."))
+    pr = summ.get("predictor") or {}
+    try:
+        hp = float((pr.get("homeTeam") or {}).get("gameProjection"))
+        ap = float((pr.get("awayTeam") or {}).get("gameProjection"))
+        fav = (home, hp) if hp >= ap else (away, ap)
+        the = "" if soccer else "the "
+        odds.append(f"ESPN's matchup predictor gives {the}{fav[0]['name']} a "
+                    f"{fav[1]:.0f}% chance to win.")
+    except (TypeError, ValueError):
+        pass
+    if odds:
+        out.append(("h2", "The betting view"))
+        out += [("li", x) for x in odds]
+
+    art = summ.get("article") or {}
+    href = (((art.get("links") or {}).get("web") or {}).get("href") or "")
+    if art.get("headline"):
+        out.append(("h2", "Read more"))
+        out.append(("link", f"{art['headline']}|{href}" if href else art["headline"]))
+    if len(out) <= 2:
+        out.append(("dim", "The detailed preview (form, players to watch, injuries, odds) "
+                           "isn't available for this game yet. ESPN usually posts it a day "
+                           "or two before the game."))
+    return out
+
+
+def build_f1_pregame(race, data, fav_key=""):
+    out = []
+    circ = race.get("Circuit") or {}
+    loc = circ.get("Location") or {}
+    st = f1_start(race)
+    out.append(("h1", f"{race.get('raceName', 'Grand Prix')}  ·  Round {race.get('round', '')}"))
+    intro = f"Lights out {'today' if st and st.astimezone().date() == date.today() else ''} "             f"at {local_time(st.isoformat())}" if st else "Race day"
+    intro += f" at {circ.get('circuitName', '')}" if circ.get("circuitName") else ""
+    where = ", ".join(x for x in (loc.get("locality"), loc.get("country")) if x)
+    out.append(("p", (intro + (f" in {where}" if where else "") + ".").replace("  ", " ")))
+    teams = ((data.get("teams") or {}).get("StandingsTable") or {}).get("StandingsLists") or []
+    drivers = ((data.get("drivers") or {}).get("StandingsTable") or {}).get("StandingsLists") or []
+    tlist = teams[0].get("ConstructorStandings") if teams else []
+    dlist = drivers[0].get("DriverStandings") if drivers else []
+    mine = next((t for t in tlist or [] if (t.get("Constructor") or {}).get("constructorId")
+                 == fav_key), None)
+    if mine:
+        out.append(("h2", f"{mine['Constructor'].get('name', '')}  ★"))
+        out.append(("li", f"{ordinal_word(mine.get('position'))} in the constructors' "
+                          f"championship with {mine.get('points')} points and "
+                          f"{mine.get('wins')} win{'s' if mine.get('wins') != '1' else ''}."))
+        for dsd in dlist or []:
+            if any(c.get("constructorId") == fav_key for c in dsd.get("Constructors") or []):
+                d = dsd.get("Driver") or {}
+                out.append(("li", f"{f1_full_name(d)}: {ordinal_word(dsd.get('position'))} in the "
+                                  f"drivers' championship, {dsd.get('points')} points."))
+    q = (((data.get("quali") or {}).get("RaceTable") or {}).get("Races") or [{}])[0]
+    qres = q.get("QualifyingResults") or []
+    if qres:
+        out.append(("h2", "Starting grid (qualifying)"))
+        pole = qres[0]
+        out.append(("li", f"Pole: {f1_full_name(pole.get('Driver') or {})} "
+                          f"({(pole.get('Constructor') or {}).get('name', '')})."))
+        for qr in qres:
+            if (qr.get("Constructor") or {}).get("constructorId") == fav_key:
+                out.append(("li", f"{f1_full_name(qr.get('Driver') or {})} starts "
+                                  f"{ordinal_word(qr.get('position'))}."))
+    if dlist:
+        lead = dlist[0]
+        out.append(("h2", "Championship picture"))
+        out.append(("li", f"Leader: {f1_full_name(lead.get('Driver') or {})} on "
+                          f"{lead.get('points')} points."))
+        if len(dlist) > 1:
+            try:
+                gap = float(lead.get("points")) - float(dlist[1].get("points"))
+                out.append(("li", f"{f1_full_name(dlist[1].get('Driver') or {})} is "
+                                  f"{gap:g} points behind."))
+            except (TypeError, ValueError):
+                pass
+    return out
+
+
+class FavoriteToast:
+    """Small pop-up near the bottom-right corner: your team plays today."""
+    W, H = 380, 128
+
+    def __init__(self, ticker, league, game, race=None):
+        self.ticker, self.league, self.game, self.race = ticker, league, game, race
+        root = ticker.root
+        sc = ticker.scale
+        self.w, self.h = int(self.W * sc), int(self.H * sc)
+        self.top = tk.Toplevel(root, bg="#2a4466")
+        self.top.overrideredirect(True)
+        self.top.attributes("-topmost", True)
+        try:
+            self.top.attributes("-alpha", 0.0)
+        except tk.TclError:
+            pass
+        inner = tk.Frame(self.top, bg=BG_PANEL)
+        inner.pack(fill="both", expand=True, padx=2, pady=2)
+        head = tk.Frame(inner, bg=BG_PANEL)
+        head.pack(fill="x", padx=12, pady=(10, 0))
+        lg = LEAGUES[league]
+        img = ticker.logos.get(lg["logo"], int(22 * sc), dark=False)
+        if img:
+            lbl = tk.Label(head, image=img, bg=BG_PANEL)
+            lbl.image = img
+            lbl.pack(side="left", padx=(0, 6))
+        title = "RACE DAY FOR YOUR TEAM" if race else             ("YOUR TEAM IS PLAYING NOW" if game["kind"] == "live" else "YOUR TEAM PLAYS TODAY")
+        tk.Label(head, text=f"★  {title}", bg=BG_PANEL, fg="#ffd166",
+                 font=("Segoe UI", 9, "bold")).pack(side="left")
+        x = tk.Label(head, text=" ✕ ", bg=BG_PANEL, fg=FG_DIM, cursor="hand2",
+                     font=("Segoe UI", 10))
+        x.pack(side="right")
+        x.bind("<Button-1>", lambda e: self.close())
+        if race:
+            line1 = race.get("raceName", "Grand Prix")
+            st = f1_start(race)
+            line2 = f"Lights out {local_time(st.isoformat())}" if st else ""
+            loc = ((race.get("Circuit") or {}).get("Location") or {}).get("locality", "")
+            line2 += f"  ·  {loc}" if loc else ""
+        else:
+            line1 = f"{game['away']['name']}  @  {game['home']['name']}"
+            if game["kind"] == "live":
+                line2 = f"LIVE  ·  {game['status']}  ·  {game['away']['abbrev']} "                         f"{game['away']['score']} – {game['home']['score']} {game['home']['abbrev']}"
+            else:
+                line2 = local_time(game.get("start")) or game["status"]
+                if game.get("venue"):
+                    line2 += f"  ·  {game['venue']}"
+            if game.get("tv"):
+                line2 += f"  ·  {', '.join(game['tv'][:2])}"
+        tk.Label(inner, text=line1, bg=BG_PANEL, fg=FG, font=("Segoe UI", 11, "bold"),
+                 anchor="w", wraplength=self.w - 30, justify="left").pack(fill="x", padx=12,
+                                                                           pady=(6, 0))
+        tk.Label(inner, text=line2, bg=BG_PANEL, fg=FG_DIM, font=("Segoe UI", 9),
+                 anchor="w", wraplength=self.w - 30, justify="left").pack(fill="x", padx=12)
+        btns = tk.Frame(inner, bg=BG_PANEL)
+        btns.pack(fill="x", padx=12, pady=(8, 10))
+        for label, cmd, bg in (("Pregame write-up", self.writeup, ACCENT),
+                               ("Open game" if not race else "Race weekend", self.open, "#3a4656")):
+            b = tk.Label(btns, text=label, bg=bg, fg="white", font=("Segoe UI", 9, "bold"),
+                         padx=10, pady=3, cursor="hand2")
+            b.pack(side="left", padx=(0, 6))
+            b.bind("<Button-1>", lambda e, c=cmd: c())
+        self.place(len(ticker.toasts))
+        ticker.toasts.append(self)
+        self._alpha = 0.0
+        self._fade()
+        try:
+            root.bell()
+        except tk.TclError:
+            pass
+
+    def place(self, index):
+        left, top, right, bottom = self.ticker.work_area()
+        y = bottom - (index + 1) * (self.h + 10)
+        self.top.geometry(f"{self.w}x{self.h}+{right - self.w - 12}+{max(top, y)}")
+
+    def _fade(self):
+        self._alpha = min(1.0, self._alpha + 0.12)
+        try:
+            self.top.attributes("-alpha", self._alpha)
+        except tk.TclError:
+            return
+        if self._alpha < 1.0:
+            self.top.after(30, self._fade)
+
+    def writeup(self):
+        PregameWindow(self.ticker, self.league, self.game, self.race)
+
+    def open(self):
+        if self.race:
+            self.ticker.open_f1(self.race)
+        else:
+            self.ticker.open_game(self.game)
+
+    def close(self):
+        if self in self.ticker.toasts:
+            self.ticker.toasts.remove(self)
+        try:
+            self.top.destroy()
+        except tk.TclError:
+            pass
+        for i, t in enumerate(self.ticker.toasts):
+            t.place(i)
+
+
+class PregameWindow:
+    def __init__(self, ticker, league, game, race=None):
+        self.ticker, self.league, self.game, self.race = ticker, league, game, race
+        self.alive = True
+        root = ticker.root
+        style_once(root)
+        self.top = tk.Toplevel(root, bg=BG)
+        w, h = int(720 * ticker.scale), int(680 * ticker.scale)
+        self.top.geometry(f"{w}x{h}+{(root.winfo_screenwidth() - w) // 2}+"
+                          f"{(root.winfo_screenheight() - h) // 2}")
+        name = race.get("raceName", "F1") if race else             f"{game['away']['abbrev']} @ {game['home']['abbrev']}"
+        self.top.title(f"Pregame: {name}")
+        self.top.protocol("WM_DELETE_WINDOW", self.close)
+        self.top.bind("<Escape>", lambda e: self.close())
+        self.top.attributes("-topmost", True)
+        self.top.after(400, lambda: self.alive and self.top.attributes("-topmost", False))
+        tk.Label(self.top, text=f"{LEAGUES[league]['name'].upper()}  ·  PREGAME", bg=BG,
+                 fg=FG_DIM, font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=20, pady=(14, 0))
+        self.box = tk.Text(self.top, bg=BG, fg=FG, relief="flat", wrap="word",
+                           font=("Segoe UI", 10), padx=20, pady=8, spacing1=2, spacing3=3,
+                           cursor="arrow")
+        sb = ttk.Scrollbar(self.top, orient="vertical", command=self.box.yview)
+        self.box.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.box.pack(fill="both", expand=True)
+        self.box.tag_configure("h1", font=("Segoe UI", 16, "bold"), foreground=FG, spacing3=8)
+        self.box.tag_configure("h2", font=("Segoe UI", 11, "bold"), foreground=ACCENT,
+                               spacing1=12)
+        self.box.tag_configure("p", font=("Segoe UI", 10))
+        self.box.tag_configure("li", lmargin1=8, lmargin2=24)
+        self.box.tag_configure("dim", foreground=FG_DIM)
+        self.box.tag_configure("link", foreground="#7ab8ff", underline=True)
+        self.box.insert("end", "Putting the preview together…", "dim")
+        self.box.configure(state="disabled")
+        fav = ticker.cfg.get("favorites", {}).get(league, "")
+        if race:
+            ticker.worker.run(lambda: self._fetch_f1(race), lambda d: self._show(
+                build_f1_pregame(race, d, fav)), self._fail)
+        else:
+            ticker.worker.run(lambda: fetch_pregame(league, game), lambda d: self._show(
+                build_pregame(league, game, d, fav)), self._fail)
+
+    @staticmethod
+    def _fetch_f1(race):
+        out = {}
+        season, rnd = race.get("season", "current"), race.get("round", "next")
+        for key, path in (("teams", "current/constructorStandings.json"),
+                          ("drivers", "current/driverStandings.json"),
+                          ("quali", f"{season}/{rnd}/qualifying.json")):
+            try:
+                out[key] = (fetch_json(f"{JOLPICA}/{path}").get("MRData") or {})
+            except Exception:
+                out[key] = {}
+        return out
+
+    def _fail(self, e):
+        if self.alive:
+            self._show([("dim", "Couldn't load the preview right now. Try again in a minute.")])
+
+    def _show(self, pieces):
+        if not self.alive:
+            return
+        b = self.box
+        b.configure(state="normal")
+        b.delete("1.0", "end")
+        for n, (style, text) in enumerate(pieces):
+            if style == "li":
+                b.insert("end", "•  " + text + "\n", "li")
+            elif style == "link":
+                label, _, href = text.partition("|")
+                tag = f"link{n}"
+                b.insert("end", label + "\n", ("link", tag))
+                if href:
+                    b.tag_bind(tag, "<Button-1>", lambda e, u=href: webbrowser.open(u))
+                    b.tag_bind(tag, "<Enter>", lambda e: b.configure(cursor="hand2"))
+                    b.tag_bind(tag, "<Leave>", lambda e: b.configure(cursor="arrow"))
+            else:
+                b.insert("end", text + "\n", style)
+        b.configure(state="disabled")
+
+    def close(self):
+        self.alive = False
+        self.top.destroy()
 
 
 # ------------------------------------------------------------------ main ----

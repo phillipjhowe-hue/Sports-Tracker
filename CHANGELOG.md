@@ -4,6 +4,25 @@ All notable changes to the Sports Ticker. Newest first.
 Version numbers: **major.minor.patch**. A major bump means a big change in
 what the app is, minor means new features, and patch means fixes and small tweaks.
 
+## 2.11.0 — 2026-12-01
+### Added
+- **Favorite teams:** right-click → **Favorite teams…** lets you pick one team
+  for each sport (NHL, NFL, MLB, NBA, Bundesliga) and an F1 team.
+- **Game-day pop-ups:** on any day a favorite plays, a small pop-up appears in
+  the bottom-right corner with the opponent, start time, venue and TV channel
+  (or the live score, if the game has already started). For F1 it pops up on
+  race day. Each pop-up appears once per day. Right-click → **My teams today**
+  shows them again.
+- **Pregame write-up** (button on each pop-up):
+  - *Team sports:* the matchup, records, where both teams stand, recent form
+    (last 5), the season series, players to watch, the injury report, the
+    betting line and ESPN's win probability, plus a link to ESPN's preview
+    when there is one.
+  - *F1:* race time and circuit, your team's championship positions, where its
+    drivers start, and the title fight.
+- Favorite teams get a **gold star** on the ticker.
+- The pop-ups can be turned off in the Favorite teams window.
+
 ## 2.10.0 — 2026-11-08
 ### Added
 - **League leaders tab** in every game's stats window for the NHL, NFL, MLB,

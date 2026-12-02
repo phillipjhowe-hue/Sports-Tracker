@@ -1,6 +1,6 @@
 # Sports Score Ticker for Windows
 
-**NHL · NFL · MLB · NBA · Bundesliga · F1** · Version 2.10.0 (see `CHANGELOG.md` for what changed in each version)
+**NHL · NFL · MLB · NBA · Bundesliga · F1** · Version 2.11.0 (see `CHANGELOG.md` for what changed in each version)
 
 An always-on-top bar that scrolls every game for the day in the league you
 pick. It moves continuously from left to right and wraps around in a seamless
@@ -52,7 +52,7 @@ creates `dist\SportsTicker.exe`, which runs on any Windows PC without Python.
 `SportsTicker.exe`) in that folder.
 
 **Building the installer yourself:** install NSIS 3, then run
-`makensis -DVERSION=2.10.0 installer\SportsTicker.nsi`. The script is in the
+`makensis -DVERSION=2.11.0 installer\SportsTicker.nsi`. The script is in the
 `installer` folder.
 
 **Coming from the NHL-only ticker?** Close it with its X first, then delete its
@@ -68,6 +68,8 @@ folder (and its startup shortcut, if you made one). This version includes the NH
 | Mouse wheel | Scrolls through games by hand |
 | Right-click | Settings: league, refresh, previous/next day, scroll on/off, speed, direction, position, always-on-top, exit |
 | Drag the league logo | Moves the bar between the top and bottom of the screen |
+| Right-click → Favorite teams… | Pick one team per sport (and an F1 team) for game-day pop-ups and pregame write-ups |
+| Right-click → My teams today | Shows today's pop-ups for your favorite teams again |
 | Right-click → F1 live timing sign-in… | Optional backup sign-in for F1 live timing (not needed for gaps) |
 | Right-click → Uninstall Sports Ticker… | Removes the app, its shortcuts and (if you choose) its settings |
 | Right-click → What's new… | Shows the changelog; the version number is at the bottom of the menu |
@@ -84,6 +86,26 @@ refresh every 20 seconds while any game is live and every 2 minutes otherwise.
 When a league has nothing scheduled, the bar says so: "No NBA games today", or
 "No MLB games on Sat Nov 7" when you're looking at another day. When the feed lists upcoming dates, it also shows when the next
 games are, for example "Next games: Tue Nov 3".
+
+## Favorite teams
+
+Right-click the ticker → **Favorite teams…** and pick one team for each sport,
+plus an F1 team. Then:
+
+- **On days they play,** a small pop-up appears in the bottom-right corner when
+  the ticker starts, and again after midnight on the next game day. It shows the
+  opponent, start time, venue and TV channel, or the live score if the game has
+  started. For your F1 team, it pops up on race day. Each pop-up shows once a
+  day; right-click → **My teams today** brings them back.
+- **Pregame write-up** (button on the pop-up): the matchup, both teams'
+  records and standing, recent form, the season series, players to watch, the
+  injury report, the betting line and ESPN's win probability, plus a link to
+  ESPN's full preview. For F1: race time and circuit, your team's championship
+  positions, its drivers' grid slots and the title fight. The detailed parts
+  come from ESPN and usually appear a day or two before a game.
+- **Open game** (or **Race weekend** for F1) opens the usual stats window.
+- Your favorite teams get a **gold star** on the ticker.
+- You can turn the pop-ups off in the Favorite teams window.
 
 ## F1
 
@@ -205,6 +227,6 @@ Live games update every 20 seconds while the window is open. Press `Esc` to clos
   hasn't posted it, it tries the league's official channel (NHL, NFL, MLB, NBA
   or Bundesliga). If neither has the video yet (it usually takes an hour or two
   after the game), it opens a YouTube search for the game instead and tells you so.
-- Settings (league, position, speed, direction, scroll, always-on-top, and the
-  team channels it has looked up) are saved in `%APPDATA%\SportsTicker\`,
+- Settings (league, position, speed, direction, scroll, always-on-top,
+  favorite teams, and the team channels it has looked up) are saved in `%APPDATA%\SportsTicker\`,
   along with downloaded logos.
